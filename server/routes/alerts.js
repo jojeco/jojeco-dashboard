@@ -8,11 +8,13 @@ const router = express.Router();
 
 const NTFY_BASE = process.env.NTFY_URL || 'http://192.168.50.13:8080';
 const NTFY_TOPIC = 'jojeco-alerts';
+// ntfy requires auth to read since 2026-12-06 (read-only token for the lab-reader user)
+const NTFY_HEADERS = process.env.NTFY_TOKEN ? { Authorization: `Bearer ${process.env.NTFY_TOKEN}` } : {};
 
 router.get('/api/alerts/recent', authMiddleware, async (req, res) => {
   const limit = Math.min(parseInt(req.query.limit) || 20, 50);
   try {
-    const r = await fetch(`${NTFY_BASE}/${NTFY_TOPIC}/json?poll=1&since=48h`, { signal: AbortSignal.timeout(5000) });
+    const r = await fetch(`${NTFY_BASE}/${NTFY_TOPIC}/json?poll=1&since=48h`, { headers: NTFY_HEADERS, signal: AbortSignal.timeout(5000) });
     if (!r.ok) return res.status(502).json({ error: 'ntfy unreachable' });
     const text = await r.text();
     const messages = text.trim().split('\n').filter(Boolean).map(line => {
@@ -41,7 +43,7 @@ router.get('/api/alerts/history', authMiddleware, async (req, res) => {
     return res.json(alertHistoryCache.data);
   }
   try {
-    const r = await fetch(`${NTFY_BASE}/${NTFY_TOPIC}/json?poll=1&since=${hours}h`, { signal: AbortSignal.timeout(6000) });
+    const r = await fetch(`${NTFY_BASE}/${NTFY_TOPIC}/json?poll=1&since=${hours}h`, { headers: NTFY_HEADERS, signal: AbortSignal.timeout(6000) });
     if (!r.ok) return res.status(502).json({ error: 'ntfy unreachable' });
     const text = await r.text();
     const messages = text.trim().split('\n').filter(Boolean).map(line => {
