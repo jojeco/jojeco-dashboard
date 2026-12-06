@@ -450,10 +450,24 @@ function dedupeDisks(fsArray) {
   });
 }
 
+// Glances 5 moved the REST API from /api/4 to /api/5 (Watchtower upgraded CT100's container 2026-12-06)
+const glancesApiVersion = {}; // host -> { v, at }
+async function glancesBase(host) {
+  const c = glancesApiVersion[host];
+  if (!c || (!c.found && Date.now() - c.at > 300000)) {
+    const probe = v => fetch(`http://${host}:61208/api/${v}/cpu`, { signal: AbortSignal.timeout(3000) }).then(r => r.ok).catch(() => false);
+    const [v4, v5] = await Promise.all([probe('4'), probe('5')]);
+    glancesApiVersion[host] = { v: v5 && !v4 ? '5' : '4', found: v4 || v5, at: Date.now() };
+  }
+  return `http://${host}:61208/api/${glancesApiVersion[host].v}`;
+}
+// Glances 5 wraps list endpoints (fs, sensors, gpu, processlist) as {"data": [...]}
+const glancesUnwrap = j => (j && !Array.isArray(j) && Array.isArray(j.data)) ? j.data : j;
+
 async function fetchLabGlancesDetailed(host) {
-  const base = `http://${host}:61208/api/4`;
+  const base = await glancesBase(host);
   const g = (path) => fetch(`${base}${path}`, { signal: AbortSignal.timeout(4000) })
-    .then(r => r.ok ? r.json() : null).catch(() => null);
+    .then(r => r.ok ? r.json() : null).then(glancesUnwrap).catch(() => null);
   const [cpu, mem, fs, sensors, gpu] = await Promise.all([g('/cpu'), g('/mem'), g('/fs'), g('/sensors'), g('/gpu')]);
   if (!cpu && !mem) throw new Error('offline');
 
@@ -771,10 +785,10 @@ app.get('/api/lab/processes/:machineId', optionalAuthMiddleware, async (req, res
   if (req.isGuest) return res.json({ machine_id: req.params.machineId, processes: [] });
 
   try {
-    const base = `http://${entry.host}:61208/api/4`;
+    const base = await glancesBase(entry.host);
     const r = await fetch(`${base}/processlist`, { signal: AbortSignal.timeout(5000) });
     if (!r.ok) throw new Error('glances offline');
-    const list = await r.json();
+    const list = glancesUnwrap(await r.json());
     const processes = (Array.isArray(list) ? list : [])
       .map(p => ({ pid: p.pid, name: p.name, cpu: p.cpu_percent ?? 0, mem: p.memory_percent ?? 0 }))
       .sort((a, b) => b.cpu - a.cpu)
@@ -804,8 +818,8 @@ const OLLAMA_NODES = [
 ];
 
 async function fetchGlances(host) {
-  const base = `http://${host}:61208/api/4`;
-  const g = (path) => fetch(`${base}${path}`, { signal: AbortSignal.timeout(4000) }).then(r => r.json()).catch(() => null);
+  const base = await glancesBase(host);
+  const g = (path) => fetch(`${base}${path}`, { signal: AbortSignal.timeout(4000) }).then(r => r.json()).then(glancesUnwrap).catch(() => null);
   const [cpu, mem, fs, sensors] = await Promise.all([g('/cpu'), g('/mem'), g('/fs'), g('/sensors')]);
   if (!cpu && !mem) throw new Error('offline');
   return {
