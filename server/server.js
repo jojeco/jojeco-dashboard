@@ -1139,7 +1139,6 @@ const LAB_HOST_SERVICES = [
     hostIp: '192.168.50.13',
     services: [
       { id: 'nextcloud',      label: 'Nextcloud',        port: 8880, checkUrl: 'http://192.168.50.13:8880', quicklink: true, category: 'lab', externalUrl: 'https://cloud.jojeco.ca', icon: 'Cloud' },
-      { id: 'files',          label: 'Files',            port: 8085, checkUrl: 'http://192.168.50.13:8085', quicklink: true, category: 'lab', externalUrl: 'https://files.jojeco.ca', icon: 'FolderOpen' },
       { id: 'paperless',      label: 'Paperless',        port: 8010, checkUrl: 'http://192.168.50.13:8010', quicklink: true, category: 'lab', externalUrl: null, icon: 'FileText' },
       { id: 'grafana',        label: 'Grafana',          port: 3002, checkUrl: 'http://192.168.50.13:3002', quicklink: true, category: 'lab', externalUrl: 'https://grafana.jojeco.ca', icon: 'BarChart2' },
       { id: 'portainer',      label: 'Portainer',        port: 9000, checkUrl: 'http://192.168.50.13:9000', quicklink: true, category: 'lab', externalUrl: 'https://portainer.jojeco.ca', icon: 'Box' },
