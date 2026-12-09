@@ -2,6 +2,7 @@ import express from 'express';
 import cors from 'cors';
 import crypto from 'crypto';
 import http from 'http';
+import { readFileSync } from 'fs';
 import https from 'https';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
@@ -811,94 +812,14 @@ app.use(automationRoutes);
 // NO API keys — unauthenticated TCP connect or public HTTP HEAD only.
 // ============================================================================
 
-// Registry of lab services grouped by host — unauthenticated checks only
-const LAB_HOST_SERVICES = [
-  {
-    host: 'CT100',
-    hostIp: '192.168.50.13',
-    services: [
-      { id: 'nextcloud',      label: 'Nextcloud',        port: 8880, checkUrl: 'http://192.168.50.13:8880', quicklink: true, category: 'lab', externalUrl: 'https://cloud.jojeco.ca', icon: 'Cloud' },
-      { id: 'paperless',      label: 'Paperless',        port: 8010, checkUrl: 'http://192.168.50.13:8010', quicklink: true, category: 'lab', externalUrl: null, icon: 'FileText' },
-      { id: 'grafana',        label: 'Grafana',          port: 3002, checkUrl: 'http://192.168.50.13:3002', quicklink: true, category: 'lab', externalUrl: 'https://grafana.jojeco.ca', icon: 'BarChart2' },
-      { id: 'portainer',      label: 'Portainer',        port: 9000, checkUrl: 'http://192.168.50.13:9000', quicklink: true, category: 'lab', externalUrl: 'https://portainer.jojeco.ca', icon: 'Box' },
-      { id: 'gitea',          label: 'Gitea',            port: 3030, checkUrl: 'http://192.168.50.13:3030', quicklink: true, category: 'lab', externalUrl: null, icon: 'GitBranch' },
-      { id: 'n8n',            label: 'n8n',              port: 5678, checkUrl: 'http://192.168.50.13:5678', quicklink: true, category: 'lab', externalUrl: null, icon: 'Workflow' },
-      { id: 'odysseus',       label: 'Odysseus',         port: 7000, checkUrl: 'http://192.168.50.13:7000', quicklink: true, category: 'lab', externalUrl: 'https://ai.jojeco.ca', icon: 'Bot' },
-      { id: 'homeassistant',  label: 'Home Assistant',   port: 8123, checkUrl: 'http://192.168.50.13:8123', quicklink: true, category: 'lab', externalUrl: null, icon: 'Home' },
-      { id: 'actual-budget',  label: 'Actual Budget',    port: 5006, checkUrl: 'https://192.168.50.13:5006', quicklink: true, category: 'lab', externalUrl: null, icon: 'Banknote' },
-      { id: 'hoarder',        label: 'Hoarder',          port: 3300, checkUrl: 'http://192.168.50.13:3300', quicklink: true, category: 'lab', externalUrl: null, icon: 'Archive' },
-      { id: 'ntfy',           label: 'ntfy',             port: 8080, checkUrl: 'http://192.168.50.13:8080', quicklink: true, category: 'lab', externalUrl: 'https://ntfy.jojeco.ca', icon: 'Bell' },
-      { id: 'overseerr',      label: 'Overseerr',        port: 5055, checkUrl: 'http://192.168.50.13:5055', quicklink: true, category: 'media', externalUrl: 'https://seerr.jojeco.ca', icon: 'Eye' },
-      { id: 'tautulli',       label: 'Tautulli',         port: 8181, checkUrl: 'http://192.168.50.13:8181', quicklink: true, category: 'media', externalUrl: 'https://tautulli.jojeco.ca', icon: 'Activity' },
-      { id: 'navidrome',      label: 'Navidrome',        port: 4533, checkUrl: 'http://192.168.50.13:4533', quicklink: true, category: 'media', externalUrl: 'https://navidrome.jojeco.ca', icon: 'Music' },
-      { id: 'sonarr',         label: 'Sonarr',           port: 8989, checkUrl: 'http://192.168.50.13:8989', quicklink: true, category: 'media', externalUrl: null, icon: 'Tv' },
-      { id: 'radarr',         label: 'Radarr',           port: 7878, checkUrl: 'http://192.168.50.13:7878', quicklink: true, category: 'media', externalUrl: null, icon: 'Film' },
-      { id: 'prowlarr',       label: 'Prowlarr',         port: 9696, checkUrl: 'http://192.168.50.13:9696', quicklink: true, category: 'media', externalUrl: null, icon: 'Search' },
-      { id: 'bazarr',         label: 'Bazarr',           port: 6767, checkUrl: 'http://192.168.50.13:6767', quicklink: true, category: 'media', externalUrl: null, icon: 'MessageSquare' },
-      { id: 'lidarr',         label: 'Lidarr',           port: 8686, checkUrl: 'http://192.168.50.13:8686', quicklink: true, category: 'media', externalUrl: null, icon: 'Headphones' },
-      { id: 'qbittorrent',    label: 'qBittorrent',      port: 9091, checkUrl: 'http://192.168.50.13:9091', quicklink: true, category: 'media', externalUrl: null, icon: 'Download' },
-      { id: 'tdarr',          label: 'Tdarr',            port: 8265, checkUrl: 'http://192.168.50.13:8265', quicklink: true, category: 'media', externalUrl: null, icon: 'Video' },
-      { id: 'duplicati',      label: 'Duplicati',        port: 8200, checkUrl: 'http://192.168.50.13:8200', quicklink: true, category: 'lab', externalUrl: null, icon: 'ShieldCheck' },
-      { id: 'job-agent',      label: 'Job Agent',        port: 3400, checkUrl: 'http://192.168.50.13:3400', quicklink: true, category: 'lab', externalUrl: null, icon: 'Briefcase' },
-      { id: 'jojeco-router',  label: 'jojeco-router',    port: 4001, checkUrl: 'http://192.168.50.13:4001', quicklink: true, category: 'lab', externalUrl: null, icon: 'Route' },
-      { id: 'freshrss',        label: 'FreshRSS',          port: 8012, checkUrl: 'http://192.168.50.13:8012', quicklink: true, category: 'lab', externalUrl: null, icon: 'Rss' },
-      { id: 'it-tools',        label: 'IT Tools',          port: 8014, checkUrl: 'http://192.168.50.13:8014', quicklink: true, category: 'lab', externalUrl: null, icon: 'Wrench' },
-      { id: 'jojeco-chaosmonkey', label: 'ChaosMonkey',    port: 3006, checkUrl: 'http://192.168.50.13:3006', quicklink: true, category: 'lab', externalUrl: null, icon: 'Zap' },
-      { id: 'jojeco-forge',    label: 'Forge',             port: 3200, checkUrl: 'http://192.168.50.13:3200', quicklink: true, category: 'lab', externalUrl: null, icon: 'Hammer' },
-      { id: 'jojeco-playground', label: 'Playground',      port: 3100, checkUrl: 'http://192.168.50.13:3100', quicklink: true, category: 'lab', externalUrl: null, icon: 'Code' },
-      { id: 'jojeco-prints',   label: '3D Prints',         port: 3015, checkUrl: 'http://192.168.50.13:3015', quicklink: true, category: 'lab', externalUrl: null, icon: 'Printer' },
-      { id: 'jojeco-showcase', label: 'Showcase',          port: 3011, checkUrl: 'http://192.168.50.13:3011', quicklink: true, category: 'lab', externalUrl: null, icon: 'LayoutGrid' },
-      { id: 'litellm-ui',      label: 'LiteLLM',           port: 4000, checkUrl: 'http://192.168.50.13:4000/ui', quicklink: true, category: 'lab', externalUrl: null, icon: 'Cpu' },
-      { id: 'netdata',         label: 'Netdata',           port: 19999, checkUrl: 'http://192.168.50.13:19999', quicklink: true, category: 'lab', externalUrl: null, icon: 'LineChart' },
-      { id: 'npm',             label: 'NPM Proxy',         port: 81,   checkUrl: 'http://192.168.50.13:81', quicklink: true, category: 'lab', externalUrl: null, icon: 'Waypoints' },
-      { id: 'searxng',         label: 'SearXNG',           port: 8020, checkUrl: 'http://192.168.50.13:8020', quicklink: true, category: 'lab', externalUrl: null, icon: 'Compass' },
-      { id: 'stirling-pdf',    label: 'Stirling PDF',      port: 8013, checkUrl: 'http://192.168.50.13:8013', quicklink: true, category: 'lab', externalUrl: null, icon: 'FileEdit' },
-      { id: 'vikunja',         label: 'Vikunja',           port: 3456, checkUrl: 'http://192.168.50.13:3456', quicklink: true, category: 'lab', externalUrl: null, icon: 'CheckSquare' },
-      { id: 'wallabag',        label: 'Wallabag',          port: 8011, checkUrl: 'http://192.168.50.13:8011', quicklink: true, category: 'lab', externalUrl: null, icon: 'BookOpen' },
-      { id: 'wallos',          label: 'Wallos',            port: 8282, checkUrl: 'http://192.168.50.13:8282', quicklink: true, category: 'lab', externalUrl: null, icon: 'CreditCard' },
-      { id: 'cadvisor',        label: 'cAdvisor',          port: 8090, checkUrl: 'http://192.168.50.13:8090', quicklink: true, category: 'lab', externalUrl: null, icon: 'PieChart' },
-      { id: 'glances',         label: 'Glances',           port: 61208, checkUrl: 'http://192.168.50.13:61208', quicklink: true, category: 'lab', externalUrl: null, icon: 'Gauge' },
-    ],
-  },
-  {
-    host: 'Server 2 (Proxmox)',
-    hostIp: '192.168.50.11',
-    services: [
-      { id: 'proxmox',         label: 'Proxmox',           port: 8006, checkUrl: 'https://192.168.50.11:8006', quicklink: true, category: 'lab', externalUrl: null, icon: 'Server' },
-    ],
-  },
-  {
-    host: 'Server 3 (S3)',
-    hostIp: '192.168.50.12',
-    services: [
-      { id: 's3-speedtest',    label: 'Speedtest Tracker', port: 8765, checkUrl: 'http://192.168.50.12:8765', quicklink: true, category: 'lab', externalUrl: null, icon: 'Gauge' },
-      { id: 's3-whisper',      label: 'faster-whisper',    port: 9000, checkUrl: 'http://192.168.50.12:9000', quicklink: true, category: 'lab', externalUrl: null, icon: 'Mic' },
-      { id: 's3-piper',        label: 'piper-tts',         port: 8400, checkUrl: 'http://192.168.50.12:8400', quicklink: true, category: 'lab', externalUrl: null, icon: 'Volume2' },
-      { id: 's3-openwebui',    label: 'Open WebUI',        port: 3000, checkUrl: 'http://192.168.50.12:3000', quicklink: true, category: 'lab', externalUrl: null, icon: 'MessageCircle' },
-      { id: 's3-dozzle',       label: 'Dozzle',            port: 8015, checkUrl: 'http://192.168.50.12:8015', quicklink: true, category: 'lab', externalUrl: null, icon: 'ScrollText' },
-    ],
-  },
-  {
-    host: 'Server 1 (S1)',
-    hostIp: '192.168.50.10',
-    services: [
-      { id: 's1-plex',         label: 'Plex',              port: 32400, checkUrl: 'http://192.168.50.10:32400/identity', quicklink: true, category: 'media', externalUrl: 'https://plex.jojeco.ca', icon: 'Play' },
-      // NEVER tcpCheck 42420: vs-keeper arms a wake-on-connect listener on the
-      // game port while VS is stopped, so probing it silently restarts the
-      // server (~30s after any manual stop). Use the keeper's status API.
-      { id: 's1-vintagestory', label: 'Vintage Story',     port: 42420, checkUrl: null, stateUrl: 'http://192.168.50.10:8767/status' },
-      { id: 's1-mcmanager',    label: 'MC Manager',        port: 8765,  tcp: true, /* /status takes 2-4s, flapped against the 4s timeout */ quicklink: true, category: 'lab', externalUrl: null, icon: 'Gamepad2' },
-    ],
-  },
-  {
-    host: 'Mac Mini',
-    hostIp: '192.168.50.30',
-    services: [
-      { id: 'macmini-kuma',    label: 'Uptime Kuma',       port: 3001, checkUrl: 'http://192.168.50.30:3001', quicklink: true, category: 'lab', externalUrl: null, icon: 'HeartPulse' },
-      { id: 'macmini-adguard', label: 'AdGuard',           port: 3000, checkUrl: 'http://192.168.50.30:3000', quicklink: true, category: 'lab', externalUrl: null, icon: 'Shield' },
-    ],
-  },
-];
+// Registry of lab services grouped by host — unauthenticated checks only.
+// Edit config/lab-host-services.json to add/remove services (no code change needed).
+// Notes that lived inline before the move to JSON:
+//  - s1-vintagestory: NEVER tcpCheck 42420. vs-keeper arms a wake-on-connect
+//    listener on the game port while VS is stopped, so probing it silently
+//    restarts the server (~30s after any manual stop). Use the keeper's status API (stateUrl).
+//  - s1-mcmanager: tcp check because /status takes 2-4s and flapped against the 4s timeout.
+const LAB_HOST_SERVICES = JSON.parse(readFileSync(new URL('./config/lab-host-services.json', import.meta.url), 'utf-8'));
 
 // In-memory cache for host-services (30s TTL to avoid hammering remote hosts)
 let labHostServicesCache = { at: 0, data: null };
