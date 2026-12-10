@@ -664,68 +664,6 @@ app.use(chaosRoutes);
 // ============================================================================
 
 // ============================================================================
-// BACKGROUND HEALTH MONITOR — fires ntfy alerts on state changes
-// ============================================================================
-
-const NTFY_URL = 'http://192.168.50.13:8080/jojeco-alerts';
-const MONITOR_SERVICES = [
-  { id: 'plex',       name: 'Plex',       url: 'http://192.168.50.10:32400' },
-  { id: 'nextcloud',  name: 'Nextcloud',  url: 'http://192.168.50.13:8880' },
-  { id: 'authelia',   name: 'Authelia',   url: 'http://192.168.50.13:9091' },
-  { id: 'sonarr',     name: 'Sonarr',     url: 'http://192.168.50.13:8989' },
-  { id: 'radarr',     name: 'Radarr',     url: 'http://192.168.50.13:7878' },
-  { id: 'bazarr',     name: 'Bazarr',     url: 'http://192.168.50.13:6767' },
-  { id: 'litellm',    name: 'LiteLLM',    url: 'http://192.168.50.13:4000' },
-  { id: 'ollama',     name: 'Ollama',     url: 'http://192.168.50.12:11434' },
-  { id: 'ntfy',       name: 'ntfy',       url: 'http://192.168.50.13:8080' },
-];
-
-// Hysteresis to stop alert flapping: a service must fail FAIL_THRESHOLD
-// consecutive polls before we declare it DOWN (and alert), and we only send a
-// "recovered" alert if we actually alerted the outage. At the 2min poll
-// interval, 3 strikes = ~6 min sustained failure before Jordan gets pinged.
-// This kills the transient-timeout flap (Plex on the Windows box, Nextcloud
-// under load) that produced DOWN/recovered pairs every ~10 min.
-const FAIL_THRESHOLD = 3;
-const serviceState = {}; // id → { fails, alerted }
-
-async function checkOnce(url) {
-  try {
-    const r = await fetch(url, { signal: AbortSignal.timeout(8000) });
-    return r.status < 500;
-  } catch { return false; }
-}
-
-async function runHealthMonitor() {
-  for (const svc of MONITOR_SERVICES) {
-    // Retry within a single poll (2 extra tries) before counting a failure —
-    // kills transient-timeout false positives that were flapping the
-    // Nextcloud/Authelia alerts even with the consecutive-poll threshold.
-    let online = await checkOnce(svc.url);
-    if (!online) { await new Promise(r => setTimeout(r, 2000)); online = await checkOnce(svc.url); }
-    if (!online) { await new Promise(r => setTimeout(r, 3000)); online = await checkOnce(svc.url); }
-
-    const s = serviceState[svc.id] || (serviceState[svc.id] = { fails: 0, alerted: false });
-
-    if (!online) {
-      s.fails++;
-      if (s.fails >= FAIL_THRESHOLD && !s.alerted) {
-        s.alerted = true;
-        console.log(`[monitor] ${svc.name} DOWN (${s.fails} consecutive)`);
-        fetch(NTFY_URL, { method: 'POST', body: `⚠️ ${svc.name} is DOWN`, headers: { Priority: 'high', Tags: 'warning' } }).catch(() => {});
-      }
-    } else {
-      if (s.alerted) {
-        console.log(`[monitor] ${svc.name} recovered`);
-        fetch(NTFY_URL, { method: 'POST', body: `✅ ${svc.name} recovered`, headers: { Tags: 'white_check_mark' } }).catch(() => {});
-      }
-      s.fails = 0;
-      s.alerted = false;
-    }
-  }
-}
-
-// ============================================================================
 // OLLAMA ACTIVE SESSIONS
 // ============================================================================
 
@@ -1552,13 +1490,6 @@ async function startServer() {
     console.log(`🚀 JojeCo Dashboard API running on port ${PORT}`);
     console.log(`📊 Database: ${db.name}`);
   });
-
-  // Internal ntfy health-monitor DISABLED 2026-06-22 — Uptime Kuma (Mac Mini :3001, 41
-  // monitors, ntfy-wired) is now the canonical up/down alerter. Running both = double-alerts.
-  // Function kept for reference / dashboard service-health display; just not the alert source.
-  // await runHealthMonitor();
-  // setInterval(runHealthMonitor, 2 * 60 * 1000);
-  console.log('🔍 Internal health monitor disabled — Uptime Kuma is canonical');
 
   // Service health poller — checks all user-registered services every 5 min
   runServiceHealthPoller().catch(() => {});
