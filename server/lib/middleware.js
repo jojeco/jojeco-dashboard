@@ -1,6 +1,7 @@
 // Shared custom middleware used across route modules and the SSE layer.
 // Extracted from server.js (Phase 3 route split); behaviour byte-identical.
 import { authMiddleware, verifyToken } from '../auth.js';
+import { consumeTicket } from './streamTickets.js';
 
 // LAN bypass middleware: uses socket remoteAddress (not spoofable via XFF).
 // NOTE: do NOT trust 172.* — public traffic arrives via the nginx container's
@@ -17,8 +18,9 @@ export const lanOrAuth = (req, res, next) => {
   return authMiddleware(req, res, next);
 };
 
-// SSE-specific auth: accepts Bearer header OR ?token= query param (EventSource
-// can't set custom headers, so the frontend appends the JWT as a URL param).
+// SSE-specific auth: accepts Bearer header OR a single-use ?ticket= from
+// POST /api/stream-ticket (EventSource can't set custom headers, and a JWT in the
+// URL would end up in proxy/CDN access logs and browser history).
 export const sseAuthMiddleware = (req, res, next) => {
   // Try Authorization header first (curl / fetch clients)
   const header = req.headers.authorization;
@@ -26,11 +28,8 @@ export const sseAuthMiddleware = (req, res, next) => {
     const decoded = verifyToken(header.substring(7));
     if (decoded) { req.user = decoded; return next(); }
   }
-  // Fall back to ?token= query param (EventSource clients)
-  const qtoken = req.query.token;
-  if (qtoken) {
-    const decoded = verifyToken(String(qtoken));
-    if (decoded) { req.user = decoded; return next(); }
-  }
+  // Fall back to ?ticket= query param (EventSource clients)
+  const user = consumeTicket(String(req.query.ticket || ''));
+  if (user) { req.user = user; return next(); }
   return res.status(401).json({ error: 'No token provided' });
 };

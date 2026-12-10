@@ -15,9 +15,10 @@
  *
  * Connection lifecycle:
  *  - Hydrates from localStorage immediately (no network, zero delay)
- *  - Opens EventSource on mount (with auth token in URL param — EventSource
- *    doesn't support custom headers, so we pass token as ?token=... and the
- *    backend reads it from req.query.token)
+ *  - Opens EventSource on mount. EventSource can't send headers, so we first
+ *    POST /api/stream-ticket (JWT in the Authorization header) and open the
+ *    stream with the returned short-lived single-use ?ticket=... — the JWT
+ *    itself never goes in a URL (access logs, browser history)
  *  - On error: exponential back-off, max 30 s, then retries indefinitely
  *  - On page-hide (visibility): closes connection; re-opens on page-show
  *  - Cleans up all timers and the EventSource on unmount
@@ -51,10 +52,16 @@ const BASE_URL = import.meta.env.VITE_API_URL
   ? import.meta.env.VITE_API_URL.replace(/\/api$/, '')
   : '';
 
-function streamUrl(): string {
+async function streamUrl(): Promise<string> {
   const token = getToken();
-  const qs = token ? `?token=${encodeURIComponent(token)}` : '';
-  return `${BASE_URL}/api/stream${qs}`;
+  if (!token) throw new Error('not logged in');
+  const res = await fetch(`${BASE_URL}/api/stream-ticket`, {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(`stream-ticket ${res.status}`);
+  const { ticket } = (await res.json()) as { ticket: string };
+  return `${BASE_URL}/api/stream?ticket=${encodeURIComponent(ticket)}`;
 }
 
 function snapshotUrl(): string {
@@ -121,6 +128,7 @@ export function useLabStream(): LabStreamState {
   const esRef    = useRef<EventSource | null>(null);
   const backoff  = useRef(2_000);
   const retryRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const genRef   = useRef(0); // bumped on every connect/close; stale ticket fetches bail
 
   // Merge sections, skipping null/undefined — server emits null for sections
   // not refreshed in a given tick; replacing wholesale wiped good data (v4 fix).
@@ -154,15 +162,34 @@ export function useLabStream(): LabStreamState {
   }, [mergeSections]);
 
   // ── SSE connection lifecycle ──────────────────────────────────────────────
-  const connect = useCallback(() => {
+  const connect = useCallback(async () => {
     // Close any existing connection
     if (esRef.current) {
       esRef.current.close();
       esRef.current = null;
     }
+    const gen = ++genRef.current;
+
+    const retry = () => {
+      setStreamStatus('reconnecting');
+      const delay = backoff.current;
+      backoff.current = nextDelay(delay);
+      console.warn(`[SSE] disconnected, retrying in ${delay / 1000}s`);
+      retryRef.current = setTimeout(() => {
+        if (!document.hidden) void connect();
+      }, delay);
+    };
 
     setStreamStatus('connecting');
-    const es = new EventSource(streamUrl());
+    let url: string;
+    try {
+      url = await streamUrl();
+    } catch {
+      if (gen === genRef.current) retry();
+      return;
+    }
+    if (gen !== genRef.current) return; // closed/reconnected while fetching the ticket
+    const es = new EventSource(url);
     esRef.current = es;
 
     es.onopen = () => {
@@ -183,17 +210,9 @@ export function useLabStream(): LabStreamState {
     };
 
     es.onerror = () => {
-      es.close();
+      es.close(); // never let EventSource auto-reconnect: the ticket is single-use
       esRef.current = null;
-      setStreamStatus('reconnecting');
-
-      const delay = backoff.current;
-      backoff.current = nextDelay(delay);
-      console.warn(`[SSE] disconnected, retrying in ${delay / 1000}s`);
-
-      retryRef.current = setTimeout(() => {
-        if (!document.hidden) connect();
-      }, delay);
+      retry();
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -202,6 +221,7 @@ export function useLabStream(): LabStreamState {
     const handleVisibility = () => {
       if (document.hidden) {
         // Pause — close to avoid stale keepalive charges
+        genRef.current++;
         if (esRef.current) { esRef.current.close(); esRef.current = null; }
         if (retryRef.current) { clearTimeout(retryRef.current); retryRef.current = null; }
         setStreamStatus('closed');
@@ -210,7 +230,7 @@ export function useLabStream(): LabStreamState {
         const cached = loadFromCache();
         if (cached && Date.now() - cached.at > STALE_MS) setStale(true);
         backoff.current = 2_000;
-        connect();
+        void connect();
       }
     };
     document.addEventListener('visibilitychange', handleVisibility);
@@ -220,8 +240,9 @@ export function useLabStream(): LabStreamState {
   // ── Mount / unmount ───────────────────────────────────────────────────────
   useEffect(() => {
     void refresh(); // instant fill from REST cache; SSE merge keeps it live (nulls skipped)
-    connect();
+    void connect();
     return () => {
+      genRef.current++;
       if (esRef.current) { esRef.current.close(); esRef.current = null; }
       if (retryRef.current) { clearTimeout(retryRef.current); retryRef.current = null; }
     };
