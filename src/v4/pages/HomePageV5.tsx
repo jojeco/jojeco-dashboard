@@ -1,15 +1,15 @@
 /**
- * v5 Home — viewport-locked command center.
+ * v5 Home — content-sized command center (desktop redesign 2026-12).
  *
- * Desktop (lg+): 3-column CSS grid, full viewport height, no page scroll.
- *   Left  (40%): Hosts → Service Health
- *   Mid   (30%): Live Downloads (SABnzbd + qBit, 5s poll)
- *   Right (30%): Gaming → Storage summary
- *
- * Mobile: single-column stack (same as before).
- * Data: SSE snapshot for hosts/services/gaming + REST polling for downloads.
+ * Mobile / <1280: single stack — hosts → services → downloads → gaming → storage
+ *   (unchanged order; the column divs flatten).
+ * ≥1280: 7/5 two columns — [hosts, services] | [downloads, gaming, activity, storage].
+ * ≥2200: three columns — [hosts, storage] | [services] | [downloads, gaming, activity].
+ * No viewport lock: panels size to content, idle panels collapse to strips,
+ * the page scrolls instead of panels growing inner scrollbars.
+ * Data: SSE snapshot (hosts/services/gaming/alerts) + REST polling for downloads.
  */
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useSnapshot } from '../../hooks/useSnapshot';
 import type { Machine } from '../../hooks/useSnapshot';
 import { HostDetailModal } from '../components/HostDetailModal';
@@ -19,6 +19,19 @@ import { StoragePanel } from '../components/StoragePanel';
 import { GamingGlance } from '../components/GamingGlance';
 import { AlertStrip } from '../components/AlertStrip';
 import { LiveDownloadsPanel } from '../components/LiveDownloadsPanel';
+import { ActivityFeed } from '../components/ActivityFeed';
+
+function useMediaQuery(q: string): boolean {
+  const [match, setMatch] = useState(() => window.matchMedia(q).matches);
+  useEffect(() => {
+    const mql = window.matchMedia(q);
+    const on = () => setMatch(mql.matches);
+    on();
+    mql.addEventListener('change', on);
+    return () => mql.removeEventListener('change', on);
+  }, [q]);
+  return match;
+}
 
 const PRIORITY_IDS = ['CT100', 'S1', 'S2', 'S3', 'MacMini', 'macmini', 's1', 's2', 's3', 'ct100'];
 const PERSONAL_IDS = ['jopc', 'macbook', 'jomac', 'ainspc'];
@@ -38,51 +51,34 @@ export default function HomePageV5() {
   const { data, loading } = useSnapshot('lab');
   const machines = useMemo(() => sortMachines(data?.machines ?? []), [data]);
   const [selectedMachine, setSelectedMachine] = useState<Machine | null>(null);
+  const desktop = useMediaQuery('(min-width: 1280px)');
+  const wide = useMediaQuery('(min-width: 2200px)');
+
+  const hosts = (
+    <div className="v5-panel" key="hosts">
+      {loading
+        ? <HostTileDSkeleton />
+        : <HostTileDPanel machines={machines} onClickMachine={setSelectedMachine} secondaryIds={PERSONAL_IDS} />}
+    </div>
+  );
+  const services = <div className="v5-panel" key="services"><ServiceHealthSummary /></div>;
+  const downloads = <LiveDownloadsPanel key="downloads" />;
+  const gaming = <GamingGlance key="gaming" />;
+  // Activity feed is desktop-only (keeps the phone stack exactly as before).
+  const activity = desktop ? <ActivityFeed key="activity" /> : null;
+  const storage = <div className="v5-panel" key="storage"><StoragePanel /></div>;
+
+  const columns = wide
+    ? [[hosts, storage], [services], [downloads, gaming, activity]]
+    : [[hosts, services], [downloads, gaming, activity, storage]];
 
   return (
     <>
       {/* Alert strip — full width above the grid, auto-height, hidden when clear */}
       <AlertStrip />
 
-      {/* ── Desktop: 3-column viewport-locked grid ───────────────────── */}
-      <div className="v5-home-grid">
-
-        {/* Left column: Hosts + Service Health */}
-        <div className="v5-col v5-col-left">
-          <div className="v5-panel v5-panel-hosts">
-            {loading
-              ? <HostTileDSkeleton />
-              : (
-                <HostTileDPanel
-                  machines={machines}
-                  onClickMachine={setSelectedMachine}
-                  secondaryIds={PERSONAL_IDS}
-                />
-              )
-            }
-          </div>
-          <div className="v5-panel v5-panel-services">
-            <ServiceHealthSummary />
-          </div>
-        </div>
-
-        {/* Mid column: Live downloads */}
-        <div className="v5-col v5-col-mid">
-          <div className="v5-panel-fill">
-            <LiveDownloadsPanel />
-          </div>
-        </div>
-
-        {/* Right column: Gaming + Storage */}
-        <div className="v5-col v5-col-right">
-          <div className="v5-panel v5-panel-gaming">
-            <GamingGlance />
-          </div>
-          <div className="v5-panel v5-panel-storage">
-            <StoragePanel />
-          </div>
-        </div>
-
+      <div className={wide ? 'v5-home-grid v5-home-grid--wide' : 'v5-home-grid'}>
+        {columns.map((col, i) => <div className="v5-col" key={i}>{col}</div>)}
       </div>
 
       <HostDetailModal

@@ -4,9 +4,11 @@
  */
 import { useEffect, useState } from 'react';
 import { PanelTitle, Mono } from './Primitives';
+import { MiniSpark } from './LiveBits';
 import { api } from '../../services/api';
 
 const POLL_MS = 5000;
+const SPEED_PTS = 60; // 5 min of combined throughput at the 5 s poll
 
 // ── Types ────────────────────────────────────────────────────────────────────
 
@@ -199,6 +201,7 @@ export function LiveDownloadsPanel() {
   const [qbitList, setQbitList] = useState<QbitTorrent[]>([]);
   const [sabError, setSabError] = useState(false);
   const [qbitError, setQbitError] = useState(false);
+  const [speedHist, setSpeedHist] = useState<number[]>([]);
 
   useEffect(() => {
     let cancelled = false;
@@ -234,9 +237,43 @@ export function LiveDownloadsPanel() {
   const qbitBps = qbitList.reduce((s, t) => s + (t.dlspeed ?? 0), 0);
   const totalBps = sabKBps * 1024 + qbitBps;
 
+  // One throughput sample per completed SAB poll (sabQueue identity changes once per poll).
+  useEffect(() => {
+    if (!sabQueue) return;
+    setSpeedHist(h => [...h, totalBps].slice(-SPEED_PTS));
+  }, [sabQueue]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const sabChip = !sabError ? (
+    <span
+      className="text-[0.5rem] font-semibold tracking-widest uppercase px-1.5 py-0.5 rounded-sm shrink-0"
+      style={{ background: 'rgba(88,166,255,0.1)', color: 'var(--v4-amber)' }}
+    >
+      SABnzbd {sabQueue?.paused ? 'paused' : (sabQueue?.status ?? '').toLowerCase() || 'idle'}
+    </span>
+  ) : (
+    <Mono trace className="text-[0.5625rem] shrink-0">sabnzbd offline</Mono>
+  );
+
+  // Idle: a single compact strip instead of a tall empty card.
+  if (rows.length === 0) {
+    return (
+      <div
+        className="flex items-center gap-2 px-3 rounded-[var(--v4-tile-r)] min-w-0"
+        style={{ background: 'var(--v4-console)', minHeight: 44 }}
+      >
+        <PanelTitle className="shrink-0">Downloads</PanelTitle>
+        {sabChip}
+        {qbitError && <Mono trace className="text-[0.5625rem] shrink-0">qbit offline</Mono>}
+        <span className="flex-1" />
+        <Mono trace className="text-[0.6875rem] truncate">idle<span className="hidden sm:inline"> · no active downloads</span></Mono>
+        <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ background: 'var(--v4-standby)' }} aria-hidden />
+      </div>
+    );
+  }
+
   return (
     <div
-      className="flex flex-col h-full rounded-[var(--v4-tile-r)] overflow-hidden"
+      className="flex flex-col rounded-[var(--v4-tile-r)] overflow-hidden"
       style={{ background: 'var(--v4-console)' }}
     >
       {/* Header */}
@@ -255,33 +292,18 @@ export function LiveDownloadsPanel() {
         </div>
       </div>
 
-      {/* Status chips */}
-      <div className="flex items-center gap-1.5 px-3 pb-2 shrink-0 flex-wrap">
-        {!sabError ? (
-          <span
-            className="text-[0.5rem] font-semibold tracking-widest uppercase px-1.5 py-0.5 rounded-sm"
-            style={{ background: 'rgba(88,166,255,0.1)', color: 'var(--v4-amber)' }}
-          >
-            SABnzbd {sabQueue?.paused ? 'paused' : (sabQueue?.status ?? '').toLowerCase() || 'idle'}
-          </span>
-        ) : (
-          <Mono trace className="text-[0.5625rem]">sabnzbd offline</Mono>
-        )}
-        {qbitError && <Mono trace className="text-[0.5625rem]">qbit offline</Mono>}
+      {/* Status chips + combined throughput history */}
+      <div className="flex items-center gap-1.5 px-3 pb-2 shrink-0">
+        {sabChip}
+        {qbitError && <Mono trace className="text-[0.5625rem] shrink-0">qbit offline</Mono>}
+        <MiniSpark values={speedHist} color="var(--v4-amber)" height={18} className="flex-1 min-w-0 ml-2" label="Download throughput, last 5 minutes" />
       </div>
 
-      {/* Download list */}
-      <div className="flex-1 min-h-0 overflow-y-auto" style={{ scrollbarWidth: 'thin' }}>
-        {rows.length === 0 ? (
-          <div className="flex flex-col items-center justify-center h-full gap-1" style={{ color: 'var(--v4-trace)' }}>
-            <Mono className="text-[0.8125rem]">idle</Mono>
-            <Mono trace className="text-[0.625rem]">no active downloads</Mono>
-          </div>
-        ) : (
-          rows.map((row, i) => (
-            <DlRow key={row.id} row={row} last={i === rows.length - 1} />
-          ))
-        )}
+      {/* Download list — long queues scroll, short ones size to content */}
+      <div className="overflow-y-auto" style={{ scrollbarWidth: 'thin', maxHeight: 440 }}>
+        {rows.map((row, i) => (
+          <DlRow key={row.id} row={row} last={i === rows.length - 1} />
+        ))}
       </div>
     </div>
   );

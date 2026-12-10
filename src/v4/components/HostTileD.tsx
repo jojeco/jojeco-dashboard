@@ -18,41 +18,27 @@
  *   5. No-agent rows (online but cpu===null): "no agent" mono.
  *   6. Hover/tap: row lifts + 1px Command Blue glow on the stripe.
  *
- * CPU trace buffering (same pattern as LoadChartsPanel):
- *   useRef<number[][]> per host (ring buffer, MAX_TRACE_PTS points).
- *   useEffect fires on every SSE tick from useSnapshot('lab').
- *   A module-level WeakMap stores per-host buffers across re-renders without
- *   lifting state up. drawTrace() reads buf and paints to <canvas>.
+ * CPU/RAM history: hooks/labHistory ring buffers (fed per live SSE frame).
+ *   Mobile + <1280px: canvas CPU underlay (drawTrace). Desktop ≥1280px: inline
+ *   CPU/RAM MiniSparks instead (.v5-row-sparks), metrics ease between readings.
  *
  * USAGE: render as a single <HostTileDPanel> receiving all machines.
  */
 
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '../lib/utils';
-import { useSnapshot } from '../../hooks/useSnapshot';
-import type { Machine, LabSection } from '../../hooks/useSnapshot';
+import type { Machine } from '../../hooks/useSnapshot';
+import { getSeries } from '../../hooks/labHistory';
+import { AnimatedNumber, MiniSpark, tempColor } from './LiveBits';
 
 // ── Constants ────────────────────────────────────────────────────────────────
 
-const MAX_TRACE_PTS = 80;     // ~20 min at 15s cadence
 const CMD_BLUE      = '#58a6ff';
 const CMD_BLUE_LINE = 'rgba(88,166,255,0.45)';
 const CMD_BLUE_FILL = 'rgba(88,166,255,0.13)';
 
-// ── Module-level trace store (survives component re-mounts) ─────────────────
-// Map<machine.id → number[]>  — each entry is a ring of CPU % values [0-100]
-const traceStore = new Map<string, number[]>();
-
-function getTrace(id: string): number[] {
-  if (!traceStore.has(id)) traceStore.set(id, []);
-  return traceStore.get(id)!;
-}
-
-function pushTrace(id: string, value: number): void {
-  const buf = getTrace(id);
-  buf.push(value);
-  if (buf.length > MAX_TRACE_PTS) buf.shift();
-}
+// CPU/RAM history lives in hooks/labHistory (fed once per live SSE frame).
+const getTrace = (id: string) => getSeries(`${id}:cpu`);
 
 // ── Canvas sparkline painter ─────────────────────────────────────────────────
 
@@ -178,6 +164,12 @@ function FleetHeader({ machines }: { machines: Machine[] }) {
         <span style={{ color: 'var(--v4-hairline)', margin: '0 0.4em' }}>·</span>
         {ramStr}
       </span>
+      <div className="v5-desk-only flex-1 items-center justify-end gap-2" style={{ minWidth: 0 }}>
+        <span className="font-mono text-[0.5625rem] uppercase" style={{ color: 'var(--v4-trace)', letterSpacing: '0.06em' }}>
+          fleet cpu
+        </span>
+        <MiniSpark values={getSeries('fleet:cpu')} color="var(--v4-amber)" height={18} className="v5-fleet-spark" />
+      </div>
     </div>
   );
 }
@@ -186,11 +178,9 @@ function FleetHeader({ machines }: { machines: Machine[] }) {
 
 function MetricCluster({
   label,
-  value,
   pct,
 }: {
   label: string;
-  value: string;
   pct: number | null;
 }) {
   const color = metricColor(pct);
@@ -200,7 +190,7 @@ function MetricCluster({
         className="font-mono tabular-nums leading-none"
         style={{ fontSize: '0.9375rem', color, fontVariantNumeric: 'tabular-nums' }}
       >
-        {value}
+        <AnimatedNumber value={pct} suffix="%" />
       </span>
       <span
         className="font-mono uppercase leading-none mt-[2px]"
@@ -215,13 +205,14 @@ function MetricCluster({
 // ── Canvas trace — positioned absolutely behind content ──────────────────────
 
 interface TraceProps {
-  id: string;
   pts: number[];
   height: number;
 }
 
-function RowTrace({ id, pts, height }: TraceProps) {
+function RowTrace({ pts, height }: TraceProps) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const ptsRef = useRef(pts);
+  ptsRef.current = pts;
 
   useEffect(() => {
     const el = ref.current;
@@ -236,15 +227,16 @@ function RowTrace({ id, pts, height }: TraceProps) {
     if (!el) return;
     const ro = new ResizeObserver(entries => {
       const { width } = entries[0].contentRect;
-      if (width > 0) drawTrace(el, getTrace(id), width, height);
+      if (width > 0) drawTrace(el, ptsRef.current, width, height);
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [id, height]);
+  }, [height]);
 
   return (
     <canvas
       ref={ref}
+      className="v5-row-trace"
       aria-hidden
       style={{
         position:   'absolute',
@@ -252,7 +244,6 @@ function RowTrace({ id, pts, height }: TraceProps) {
         width:      '100%',
         height:     '100%',
         pointerEvents: 'none',
-        display:    'block',
       }}
     />
   );
@@ -313,7 +304,7 @@ function HostRowD({ machine, onClick }: RowProps) {
     >
       {/* Background CPU trace — absolute, behind content */}
       {online && hasAgent && pts.length >= 2 && (
-        <RowTrace id={id} pts={[...pts]} height={ROW_H} />
+        <RowTrace pts={pts} height={ROW_H} />
       )}
 
       {/* ── Left: status dot + hostname + role chip ── */}
@@ -365,18 +356,18 @@ function HostRowD({ machine, onClick }: RowProps) {
         {online && (gpu?.temp != null || temp != null) && (() => {
           const t = gpu?.temp ?? temp!;
           const hot = t > 85;
+          const c = tempColor(t);
           return (
             <span
               className={cn('font-mono tabular-nums text-[0.6rem] shrink-0 px-1 py-0.5 rounded', !hot && 'hidden sm:inline-block')}
               style={{
-                color: hot ? 'var(--v4-fault)' : CMD_BLUE,
-                background: hot
-                  ? 'color-mix(in srgb, var(--v4-fault) 12%, transparent)'
-                  : 'rgba(88,166,255,0.12)',
+                color: c,
+                background: `color-mix(in srgb, ${c} 13%, transparent)`,
                 letterSpacing: '0.01em',
+                transition: 'color 600ms, background 600ms',
               }}
             >
-              {t}°
+              <AnimatedNumber value={t} digits={Number.isInteger(t) ? 0 : 1} suffix="°" />
             </span>
           );
         })()}
@@ -384,19 +375,25 @@ function HostRowD({ machine, onClick }: RowProps) {
         {/* GPU util is now shown in the right-side metric cluster — no redundant chip needed */}
       </div>
 
+      {/* ── Desktop ≥1280: inline CPU/RAM history (replaces the canvas underlay) ── */}
+      {online && hasAgent && (
+        <div className="v5-row-sparks relative z-10" aria-hidden>
+          <MiniSpark values={pts} max={100} color="var(--v4-amber)" height={24} />
+          <MiniSpark values={getSeries(`${id}:ram`)} max={100} color="var(--v4-nominal)" height={24} />
+        </div>
+      )}
+
       {/* ── Right: metric clusters CPU · RAM · [GPU] · DSK, hairline seams between ── */}
-      <div className="relative flex items-center gap-3 shrink-0 z-10">
+      <div className="v5-row-metrics relative flex items-center gap-3 shrink-0 z-10">
         {online && hasAgent ? (
           <>
             <MetricCluster
               label="CPU"
-              value={cpu != null ? `${cpu.toFixed(0)}%` : '—'}
               pct={cpu}
             />
             <ClusterSeam />
             <MetricCluster
               label="RAM"
-              value={mem != null ? `${mem.percent.toFixed(0)}%` : '—'}
               pct={mem?.percent ?? null}
             />
             {/* GPU cluster — only for machines that report utilization */}
@@ -405,7 +402,6 @@ function HostRowD({ machine, onClick }: RowProps) {
                 <ClusterSeam />
                 <MetricCluster
                   label="GPU"
-                  value={`${gpu.utilization.toFixed(0)}%`}
                   pct={gpu.utilization}
                 />
               </>
@@ -413,7 +409,6 @@ function HostRowD({ machine, onClick }: RowProps) {
             <ClusterSeam />
             <MetricCluster
               label="DSK"
-              value={disk != null ? `${disk.percent.toFixed(0)}%` : '—'}
               pct={disk?.percent ?? null}
             />
           </>
@@ -486,14 +481,8 @@ interface Props {
 /**
  * HostTileDPanel — receives all machines from HomePage.
  *
- * Trace buffering: subscribes to SSE lab data via useSnapshot('lab') and
- * pushes CPU samples into traceStore (module-level Map) on every tick.
- * Each HostRowD reads its slice from traceStore by machine.id and passes
- * a snapshot of the pts array to <RowTrace> which paints a canvas sparkline.
- * The canvas repaints on pts change via useEffect, and on container resize
- * via ResizeObserver. This matches the LoadChartsPanel approach exactly —
- * useRef ring buffer + forced re-render trigger — but scoped per host rather
- * than per-panel.
+ * Traces come from hooks/labHistory (pushed once per live frame); the parent
+ * re-renders on every snapshot, so rows always read the latest series.
  */
 export function HostTileDPanel({ machines, onClickMachine, secondaryIds }: Props) {
   const isSecondary = (m: Machine) =>
@@ -503,29 +492,6 @@ export function HostTileDPanel({ machines, onClickMachine, secondaryIds }: Props
     });
   const primary   = machines.filter(m => !isSecondary(m));
   const secondary = machines.filter(isSecondary);
-  // Connect to SSE stream for trace accumulation
-  const { data } = useSnapshot('lab');
-  // Force re-render when traces update (same pattern as LoadChartsPanel)
-  const [, forceRepaint] = useState(0);
-  const lastTickRef = useRef<number>(0);
-
-  useEffect(() => {
-    const lab = data as LabSection | null;
-    if (!lab?.machines) return;
-    const now = Date.now();
-    // Deduplicate: only push if >5s since last tick (matches LoadChartsPanel)
-    if (now - lastTickRef.current < 5000) return;
-    lastTickRef.current = now;
-    let pushed = false;
-    for (const m of lab.machines) {
-      if (m.online && m.cpu != null) {
-        pushTrace(m.id, m.cpu);
-        pushed = true;
-      }
-    }
-    if (pushed) forceRepaint(n => n + 1);
-  }, [data]);
-
   if (machines.length === 0) {
     return (
       <div
@@ -551,7 +517,7 @@ export function HostTileDPanel({ machines, onClickMachine, secondaryIds }: Props
       `}</style>
 
       <div
-        className="rounded-[0.75rem] overflow-hidden flex flex-col"
+        className="v5-hosts rounded-[0.75rem] overflow-hidden flex flex-col"
         style={{
           background: 'var(--v4-console)',
           boxShadow:  '0 1px 0 rgba(0,0,0,0.4), inset 0 1px 0 rgba(255,255,255,0.03)',

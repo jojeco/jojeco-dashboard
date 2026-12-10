@@ -337,6 +337,9 @@
     padding-left: 8px;
   }
 
+  .v5-rail-mark { display: none; }
+  .v5-root .v5-rail-logo { padding-left: 12px; }
+
   .v5-rail-label,
   .v5-rail-brand {
     display: block;
@@ -353,8 +356,10 @@
   }
 }
 
-/* ── v5 Home: viewport-locked 3-column grid ──────────────────────── */
-/* Mobile: normal stacked layout */
+/* ── v5 Home: content-sized column layout ────────────────────────── */
+/* Mobile / <1280: one stacked column (column divs flatten in DOM order).
+   ≥1280: 7/5 two-column; ≥2200: three columns (HomePageV5 regroups panels).
+   No viewport lock — panels size to content, the page scrolls, no inner scrollbars. */
 .v5-home-grid {
   display: flex;
   flex-direction: column;
@@ -366,7 +371,7 @@
   display: flex;
   flex-direction: column;
   gap: 12px;
-  min-height: 0;
+  min-width: 0;
 }
 
 .v5-panel {
@@ -375,96 +380,91 @@
   overflow: hidden;
 }
 
-.v5-panel-fill {
-  flex: 1 1 auto;
-  min-height: 0;
-  border-radius: var(--v4-tile-r);
-  overflow: hidden;
-  display: flex;
-  flex-direction: column;
+/* desktop-only / mobile-only pure-render variants */
+.v5-desk-only { display: none; }
+
+/* inline host-row sparklines (desktop) */
+.v5-row-sparks { display: none; }
+
+/* newest-sample ping on MiniSpark */
+.v5-spark-head {
+  position: absolute;
+  right: -2px;
+  width: 5px;
+  height: 5px;
+  margin-top: -2.5px;
+  border-radius: 9999px;
+  pointer-events: none;
+}
+.v5-spark-head::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: currentColor;
+  animation: v5Ping 1.2s cubic-bezier(0, 0, 0.2, 1) 1 both;
+}
+@keyframes v5Ping {
+  from { transform: scale(1); opacity: 0.7; }
+  to   { transform: scale(3.2); opacity: 0; }
 }
 
-/* Desktop: 3-column fixed-height grid */
+/* fresh-row settle for the activity feed / chips */
+.v5-flash { animation: v5Flash 1.6s ease-out 1 both; }
+@keyframes v5Flash {
+  from { background-color: color-mix(in srgb, var(--v4-amber) 14%, transparent); }
+  to   { background-color: transparent; }
+}
+
 @media (min-width: 1280px) {
-  /* Make the main content area height-constrained so the grid fills it */
   /* On desktop the mobile nav padding is wasted — zero it out on every page */
   .v5-root main {
-    padding-bottom: 1rem !important;
-  }
-
-  /* Viewport lock applies to Home only; other pages scroll normally */
-  .v5-root main:has(.v5-home-grid) {
-    display: flex;
-    flex-direction: column;
-    overflow: hidden;
+    padding-bottom: 1.25rem !important;
   }
 
   .v5-home-grid {
     display: grid;
-    /* 40% | 30% | 30% */
-    grid-template-columns: 5fr 3fr 4fr;
-    grid-template-rows: 1fr;
-    gap: 12px;
-    /* Fill available height of main element */
-    flex: 1 1 0;
-    min-height: 0;
-    overflow: hidden;
+    grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
+    align-items: start;
+    gap: 14px;
   }
+  .v5-home-grid--wide {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 4fr) minmax(0, 3.5fr);
+  }
+  .v5-col { gap: 14px; }
 
-  .v5-col {
-    display: grid;
-    overflow: hidden;
-    min-height: 0;
-  }
+  .v5-desk-only { display: flex; }
+  .v5-mob-only  { display: none !important; }
 
-  .v5-col-left {
-    grid-column: 1;
-    grid-template-rows: 62fr 38fr;
+  /* Inline CPU/RAM sparks only when the hosts panel itself is wide enough
+     (~1600px+ two-col, or the 3-col layout); narrower keeps the canvas underlay. */
+  .v5-hosts { container-type: inline-size; }
+  @container (min-width: 820px) {
+    .v5-row-trace { display: none; }
+    .v5-row-sparks {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+      flex: 0 1 280px;
+      min-width: 140px;
+      margin: 0 8px;
+    }
+    /* constant metric block width so sparklines line up whether or not a host has a GPU */
+    .v5-row-metrics { min-width: 232px; justify-content: flex-end; }
   }
+  .v5-fleet-spark { flex: 0 1 180px; min-width: 80px; }
 
-  .v5-col-mid {
-    grid-column: 2;
-    grid-template-rows: 1fr;
+  .v5-storage-groups {
+    display: grid !important;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    column-gap: 28px;
+    row-gap: 4px;
   }
-
-  .v5-col-right {
-    grid-column: 3;
-    grid-template-rows: 42fr 58fr;
-  }
-
-  /* Panels fill their grid rows; content scrolls inside the panel instead of being clipped */
-  .v5-col .v5-panel {
-    min-height: 0;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-width: thin;
-    display: flex;
-    flex-direction: column;
-  }
-
-  /* Panel content keeps its natural height so the panel (not the child) scrolls */
-  .v5-col .v5-panel > * {
-    flex-shrink: 0;
-  }
-
-  .v5-panel-hosts,
-  .v5-panel-services,
-  .v5-panel-gaming,
-  .v5-panel-storage {
-    min-height: 0;
-  }
-
-  .v5-panel-fill {
-    height: 100%;
-    flex: 1 1 0;
-  }
+  .v5-storage-groups > .v5-span-all { grid-column: 1 / -1; }
 }
 
-/* Wide screens: bigger gap */
 @media (min-width: 1600px) {
-  .v5-home-grid {
-    gap: 16px;
-  }
+  .v5-home-grid, .v5-col { gap: 16px; }
 }
 
 /* ── Keyboard focus (review 2026-11: no focus styles existed) ───────── */
