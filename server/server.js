@@ -44,6 +44,7 @@ import {
   INTERNAL_TOKEN,
 } from './auth.js';
 import { lanOrAuth, sseAuthMiddleware } from './lib/middleware.js';
+import { issueTicket } from './lib/streamTickets.js';
 
 const app = express();
 const PORT = process.env.PORT || 3001;
@@ -1887,6 +1888,12 @@ async function pushToClient(client) {
 
 // sseAuthMiddleware lives in ./lib/middleware.js (Phase 3 route split)
 
+// POST /api/stream-ticket — trade the JWT (header) for a 30 s single-use stream ticket
+app.post('/api/stream-ticket', authMiddleware, (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ ticket: issueTicket(req.user) });
+});
+
 // GET /api/stream — auth-gated SSE endpoint
 app.get('/api/stream', sseAuthMiddleware, (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
@@ -1895,7 +1902,8 @@ app.get('/api/stream', sseAuthMiddleware, (req, res) => {
   res.setHeader('X-Accel-Buffering', 'no'); // prevent nginx from buffering SSE frames
   res.flushHeaders();
 
-  const auth = req.headers.authorization || '';
+  // Ticket clients have no header; they're authenticated, so use the auth scope.
+  const auth = req.headers.authorization || `Bearer ${INTERNAL_TOKEN}`;
   const client = { res, auth, timer: null };
   sseClients.add(client);
   console.log(`[SSE] client connected (total: ${sseClients.size})`);
