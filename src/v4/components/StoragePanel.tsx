@@ -76,7 +76,7 @@ function HostGroupHeader({ machine, disks }: { machine: Machine; disks: Disk[] }
 function PersonalRigsDivider() {
   return (
     <div
-      className="flex items-center gap-2 pt-4 pb-1"
+      className="v5-span-all flex items-center gap-2 pt-4 pb-1"
     >
       <span
         className="font-mono uppercase leading-none shrink-0"
@@ -118,6 +118,7 @@ function DriveRow({ disk }: { disk: Disk }) {
           style={{
             width: `${Math.min(disk.percent, 100)}%`,
             background: barColor(disk.percent),
+            transition: 'width 900ms cubic-bezier(0.16,1,0.3,1), background 600ms',
           }}
         />
       </div>
@@ -215,7 +216,7 @@ export function StoragePanel({ className, personalIds = DEFAULT_PERSONAL_IDS }: 
           No storage data — check agent connection
         </p>
       ) : (
-        <div className="flex flex-col gap-2">
+        <div className="v5-storage-groups flex flex-col gap-2">
           {/* Lab machines — grouped, fullest host first */}
           {sortedLab.map(m => (
             <HostGroup key={m.id} machine={m} />

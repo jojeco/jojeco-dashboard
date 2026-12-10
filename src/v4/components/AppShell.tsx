@@ -112,8 +112,9 @@ function DesktopRail() {
         }}
         title="JojeCo Lab"
       >
-        <span className="text-[0.9rem]">J</span>
-        <span className="v5-rail-brand text-[0.8125rem] ml-1.5 truncate">ojeCo</span>
+        {/* Icon-only rail shows the mark; labeled rail (≥1440) shows the full word */}
+        <span className="v5-rail-mark text-[0.9rem]">J</span>
+        <span className="v5-rail-brand text-[0.875rem] tracking-tight truncate">JojeCo</span>
       </Link>
 
       {/* Nav items */}
@@ -134,7 +135,6 @@ function DesktopRail() {
               color: active ? 'var(--v4-amber)' : 'var(--v4-readout)',
               textDecoration: 'none',
               height: 36,
-              gap: 0,
               flexShrink: 0,
               outlineColor: 'var(--v4-amber)',
             }}
@@ -159,7 +159,7 @@ function DesktopRail() {
             style={{ background: 'none', border: 'none', cursor: 'pointer', color: 'var(--v4-trace)', height: 36 }}
           >
             <LogOut size={15} />
-            <span className="v5-rail-label text-[0.8125rem] ml-2">Sign out</span>
+            <span className="v5-rail-label text-[0.8125rem]">Sign out</span>
           </button>
         ) : (
           <Link
@@ -169,7 +169,7 @@ function DesktopRail() {
             style={{ color: 'var(--v4-amber)', textDecoration: 'none', height: 36 }}
           >
             <LogIn size={15} />
-            <span className="v5-rail-label text-[0.8125rem] ml-2">Sign in</span>
+            <span className="v5-rail-label text-[0.8125rem]">Sign in</span>
           </Link>
         )}
       </div>

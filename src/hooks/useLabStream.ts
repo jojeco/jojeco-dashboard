@@ -24,6 +24,7 @@
  *  - Cleans up all timers and the EventSource on unmount
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { recordFrame } from './labHistory';
 
 // ── Types ─────────────────────────────────────────────────────────────────────
 
@@ -134,6 +135,7 @@ export function useLabStream(): LabStreamState {
   // not refreshed in a given tick; replacing wholesale wiped good data (v4 fix).
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const mergeSections = useCallback((incoming: Record<string, any>, snapshotAt: number) => {
+    recordFrame(incoming, snapshotAt); // live frames only — sparkline history + observed events
     setData(prev => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const next: Record<string, any> = { ...(prev ?? {}) };

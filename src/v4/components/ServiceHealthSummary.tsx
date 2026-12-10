@@ -60,8 +60,62 @@ export function ServiceHealthSummary({ className }: { className?: string }) {
               </span>
             </div>
 
-            {/* Host rows */}
-            <div className="flex flex-col gap-1 v4-stagger">
+            {/* Desktop ≥1280: every service as a status chip, grouped per host.
+                Chip / host header → same group modal (restart etc. live there). */}
+            <div className="v5-desk-only flex-col gap-3">
+              {groups.map(g => {
+                const downN = g.services.filter(s => !s.online).length;
+                return (
+                  <div key={g.host} className="flex flex-col gap-1.5">
+                    <button
+                      onClick={() => setSelectedGroup(g)}
+                      className="flex items-center gap-2 text-left"
+                      style={{ background: 'none', border: 'none', cursor: 'pointer', padding: 0 }}
+                    >
+                      <span className="font-mono uppercase text-[0.625rem]" style={{ color: 'var(--v4-readout)', letterSpacing: '0.08em' }}>
+                        {g.host}
+                      </span>
+                      <span className="flex-1" style={{ height: 1, background: 'var(--v4-hairline)', opacity: 0.6 }} aria-hidden />
+                      <Mono className="text-[0.6875rem]" style={{ color: downN ? 'var(--v4-fault)' : 'var(--v4-nominal)' }}>
+                        {g.services.length - downN}/{g.services.length}
+                      </Mono>
+                    </button>
+                    <div className="grid gap-1" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(140px, 1fr))' }}>
+                      {g.services.map(s => (
+                        <button
+                          key={s.id}
+                          onClick={() => setSelectedGroup(g)}
+                          title={`${s.label}${s.port ? ` :${s.port}` : ''} — ${s.online ? 'up' : 'DOWN'}`}
+                          className="flex items-center gap-1.5 px-2 rounded-[0.375rem] text-left v4-tile min-w-0"
+                          style={{
+                            height: 28,
+                            border: 'none',
+                            cursor: 'pointer',
+                            background: s.online ? 'var(--v4-well)' : 'color-mix(in srgb, var(--v4-fault) 14%, var(--v4-well))',
+                            transition: 'background 400ms',
+                          }}
+                        >
+                          <span
+                            className="rounded-full shrink-0"
+                            style={{ width: 6, height: 6, background: s.online ? 'var(--v4-nominal)' : 'var(--v4-fault)' }}
+                            aria-hidden
+                          />
+                          <span className="flex-1 truncate text-[0.75rem]" style={{ color: s.online ? 'var(--v4-signal)' : 'var(--v4-fault)' }}>
+                            {s.label}
+                          </span>
+                          <Mono trace className="text-[0.5625rem] shrink-0">
+                            {s.online ? (s.responseTime != null ? `${Math.round(s.responseTime)}ms` : '') : 'DOWN'}
+                          </Mono>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Host rows (mobile / <1280) */}
+            <div className="v5-mob-only flex flex-col gap-1 v4-stagger">
               {groups.map(g => {
                 const down = g.services.filter(s => !s.online);
                 const hasDown = down.length > 0;
