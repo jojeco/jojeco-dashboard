@@ -525,16 +525,6 @@
     "hostIp": "192.168.50.30",
     "services": [
       {
-        "id": "macmini-kuma",
-        "label": "Uptime Kuma",
-        "port": 3001,
-        "checkUrl": "http://192.168.50.30:3001",
-        "quicklink": true,
-        "category": "lab",
-        "externalUrl": null,
-        "icon": "HeartPulse"
-      },
-      {
         "id": "macmini-adguard",
         "label": "AdGuard",
         "port": 3000,
