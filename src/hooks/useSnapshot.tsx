@@ -80,7 +80,17 @@ export interface GamingMcServer {
   port: number | null;
   players?: number;
   playerNames?: string[];
+  // Active-server tracking (CT100 incident-monitor.py, every 5 min)
+  mode?: GameMode;             // the saved toggle
+  active?: boolean;            // monitor's verdict: kept on
+  activeMode?: GameMode | null; // mode the monitor last applied (differs right after a toggle)
+  lastSeen?: number | null;    // epoch seconds a player was last on
+  capped?: boolean;            // qualifies but over the concurrency cap
+  wouldStart?: boolean;        // dry-run: the monitor would start it now
+  blocked?: string | null;     // why an auto-start is being held back
 }
+export type GameMode = 'auto' | 'always' | 'off';
+export interface GamingActiveServers { dryRun: boolean; windowDays: number; maxActive: number; updated: number | null }
 export interface GamingVintageStory {
   status: string;              // running | sleeping | stopped
   players?: number;
@@ -98,6 +108,7 @@ export interface GamingSection {
   minecraft: GamingMcServer[];
   vintageStory: GamingVintageStory | null;
   palworld: GamingPalworld | null;
+  activeServers?: GamingActiveServers;
 }
 
 export interface Disk { label: string; used: number; size: number; percent: number }

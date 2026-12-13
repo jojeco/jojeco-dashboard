@@ -18,6 +18,9 @@
 // Everything is best-effort: when S1 is off (game rigs powered down), /status
 // returns { s1Online:false } and control actions surface a clear error.
 import express from 'express';
+import { readFileSync, writeFileSync, renameSync } from 'fs';
+import { join, dirname } from 'path';
+import { fileURLToPath } from 'url';
 import { authMiddleware } from '../auth.js';
 
 const router = express.Router();
@@ -31,6 +34,17 @@ const PAL_BASE = 'http://192.168.50.10:8768';
 const MC_IDS = new Set(['main', 'bmc4', 'ftb', 'crossplay', 'homestead']);
 const ACTIONS = new Set(['start', 'stop', 'restart']);
 
+// ── Active servers ────────────────────────────────────────────────────────────
+// CT100's incident-monitor.py decides which MC servers are "active" (player seen in the last N days, or mode
+// "always") and keeps them running. Single writer per file, both in server/data (= /app/data in the container):
+//   game-modes.json  — written HERE only: { <id>: "auto" | "always" | "off" }  (missing = auto)
+//   game-active.json — written by the monitor only: { updated, window_days, max_active, dry_run, servers:{<id>:{...}} }
+const DATA_DIR = join(dirname(fileURLToPath(import.meta.url)), '..', 'data');
+const MODES_FILE = join(DATA_DIR, 'game-modes.json');
+const ACTIVE_FILE = join(DATA_DIR, 'game-active.json');
+const MODES = new Set(['auto', 'always', 'off']);
+const readJson = (f, d) => { try { return JSON.parse(readFileSync(f, 'utf8')); } catch { return d; } };
+
 // ── Status aggregation ────────────────────────────────────────────────────────
 // GET /api/gaming/status — one payload for the whole Gaming tab.
 // Shape: { s1Online, minecraft:[...], vintageStory:{...}, palworld:{status,players?,uptime_s?} }
@@ -43,9 +57,20 @@ router.get('/api/gaming/status', authMiddleware, async (req, res) => {
     const r = await fetch(`${MC_BASE}/status`, { signal: AbortSignal.timeout(4000) });
     if (r.ok) {
       const data = await r.json();
+      const modes = readJson(MODES_FILE, {});
+      const act = readJson(ACTIVE_FILE, {});
+      out.activeServers = { dryRun: act.dry_run ?? true, windowDays: act.window_days ?? 5, maxActive: act.max_active ?? 2, updated: act.updated ?? null };
       out.minecraft = Object.values(data).map((s) => {
         const names = Array.isArray(s.players) ? s.players : [];
+        const a = act.servers?.[s.id] ?? {};
         return {
+          mode: MODES.has(modes[s.id]) ? modes[s.id] : 'auto',
+          active: !!a.active,                 // as last computed by the monitor (every 5 min)
+          activeMode: a.mode ?? null,         // mode the monitor last saw; differs right after a toggle
+          lastSeen: a.last_seen ?? null,      // epoch s of last player on the server
+          capped: !!a.capped,
+          wouldStart: !!a.would_start,
+          blocked: a.blocked ?? null,
           id: s.id,
           name: s.name,
           status: s.status,                 // running | sleeping | starting | stopped
@@ -93,6 +118,23 @@ router.get('/api/gaming/status', authMiddleware, async (req, res) => {
   // If any manager answered, S1 is up enough to run game servers.
   out.s1Online = mcOk || vsOk || palOk;
   res.json(out);
+});
+
+// PUT /api/gaming/:server/mode  { mode: "auto" | "always" | "off" }  (PUT: POST /:server/:action is the control route)
+router.put('/api/gaming/:server/mode', authMiddleware, (req, res) => {
+  const { server } = req.params;
+  const mode = req.body?.mode;
+  if (!MC_IDS.has(server)) return res.status(400).json({ error: 'Unknown game server' });
+  if (!MODES.has(mode)) return res.status(400).json({ error: 'mode must be auto, always or off' });
+  try {
+    const modes = readJson(MODES_FILE, {});
+    modes[server] = mode;
+    writeFileSync(`${MODES_FILE}.tmp`, JSON.stringify(modes, null, 1));
+    renameSync(`${MODES_FILE}.tmp`, MODES_FILE); // atomic: the monitor never reads a half-written file
+    return res.json({ ok: true, message: `${server} mode set to ${mode} — applied on the next check (within 5 min)` });
+  } catch (e) {
+    return res.status(500).json({ error: `Could not save mode — ${e.message}` });
+  }
 });
 
 // ── Control ────────────────────────────────────────────────────────────────────
