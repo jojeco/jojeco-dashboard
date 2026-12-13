@@ -30,17 +30,17 @@ import { getToken } from '../../services/api';
 import { DetailModal } from '../components/DetailModal';
 import { Panel, PanelTitle, PageTitle, Mono, StatusChip, Skeleton } from '../components/Primitives';
 import { fmtBytes } from '../lib/utils';
-import type { GamingMcServer, GamingVintageStory, GamingPalworld, Machine } from '../../hooks/useSnapshot';
+import type { GamingMcServer, GamingVintageStory, GamingPalworld, GamingActiveServers, GameMode, Machine } from '../../hooks/useSnapshot';
 
 // ── API ─────────────────────────────────────────────────────────────────────
 const BASE = (import.meta.env.VITE_API_URL || '/api') as string;
 
-async function authPost(path: string): Promise<{ ok: boolean; msg: string }> {
+async function authPost(path: string, method = 'POST', body?: unknown): Promise<{ ok: boolean; msg: string }> {
   const token = getToken();
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (token) headers['Authorization'] = `Bearer ${token}`;
   try {
-    const res = await fetch(`${BASE}${path}`, { method: 'POST', headers });
+    const res = await fetch(`${BASE}${path}`, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
     if (res.status === 401) { localStorage.removeItem('auth_token'); window.location.href = '/v4/login'; return { ok: false, msg: 'Unauthorized' }; }
     const d = await res.json().catch(() => ({})) as Record<string, unknown>;
     return { ok: res.ok, msg: String(d.message ?? d.error ?? (res.ok ? 'Done' : 'Failed')) };
@@ -345,6 +345,7 @@ interface CardProps {
   uptime_s?: number;
   s1Online: boolean;
   showChunky?: boolean;
+  activeControl?: React.ReactNode;
   loading: Record<string, boolean>;
   onAction: (serverKey: string, name: string, action: 'start' | 'stop' | 'restart', running: boolean) => void;
 }
@@ -357,7 +358,7 @@ function fmtUptime(s: number): string {
   return m > 0 ? `${h}h ${m}m` : `${h}h`;
 }
 
-function ServerCard({ name, serverKey, type, status, port, players, playerNames, uptime_s, s1Online, showChunky, loading, onAction }: CardProps) {
+function ServerCard({ name, serverKey, type, status, port, players, playerNames, uptime_s, s1Online, showChunky, activeControl, loading, onAction }: CardProps) {
   const view = statusView(status, s1Online);
   const stripe = view.level === 'nominal' ? 'var(--v4-nominal)'
     : view.level === 'degraded' ? 'var(--v4-degraded)'
@@ -450,12 +451,67 @@ function ServerCard({ name, serverKey, type, status, port, players, playerNames,
         />
       </div>
 
+      {activeControl}
+
       {showChunky && <ChunkyProgress serverKey={serverKey} />}
 
       {/* Log viewer — separator */}
       <div style={{ borderTop: '1px solid rgba(48,54,61,0.6)', paddingTop: '0.5rem' }}>
         <GameLogViewer serverKey={serverKey} hasLogs={hasLogs} />
       </div>
+    </div>
+  );
+}
+
+// ── Active-server toggle (MC only) ───────────────────────────────────────────
+function fmtAgo(epoch: number | null | undefined): string {
+  if (!epoch) return 'no player on record';
+  const s = Date.now() / 1000 - epoch;
+  if (s < 3600) return `last player ${Math.max(1, Math.round(s / 60))}m ago`;
+  if (s < 86400) return `last player ${Math.round(s / 3600)}h ago`;
+  const d = Math.floor(s / 86400);
+  return `last player ${d} day${d === 1 ? '' : 's'} ago`;
+}
+
+const MODE_LABEL: Record<GameMode, string> = { auto: 'Auto', always: 'Always on', off: 'Off' };
+
+function ActiveControl({ server, mode, cfg, onMode }: {
+  server: GamingMcServer; mode: GameMode; cfg?: GamingActiveServers; onMode: (m: GameMode) => void;
+}) {
+  const days = cfg?.windowDays ?? 5;
+  const pending = server.activeMode != null && server.activeMode !== mode;
+  const note = pending ? 'Applies on the next check (within 5 min)'
+    : server.capped ? `Qualifies, but the cap of ${cfg?.maxActive ?? 2} active servers is reached`
+    : server.wouldStart && cfg?.dryRun ? 'Dry-run: would auto-start it now (auto-start not enabled yet)'
+    : server.active && server.blocked ? `Auto-start held: ${server.blocked}`
+    : mode === 'auto' ? `Auto: kept on while a player was on in the last ${days} days`
+    : mode === 'always' ? 'Always on: kept running, started after a crash or reboot'
+    : 'Off: never auto-started';
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="inline-flex rounded-[0.5rem] p-0.5" role="radiogroup" aria-label="Keep-on mode" style={{ background: 'var(--v4-void)' }}>
+          {(['auto', 'always', 'off'] as GameMode[]).map(m => (
+            <button
+              key={m}
+              role="radio"
+              aria-checked={mode === m}
+              className="px-2.5 min-h-[36px] rounded-[0.4rem] text-[0.75rem] font-semibold transition-colors"
+              style={{
+                background: mode === m ? 'var(--v4-raised)' : 'transparent',
+                color: mode === m ? 'var(--v4-signal)' : 'var(--v4-trace)',
+                border: 'none',
+                cursor: mode === m ? 'default' : 'pointer',
+              }}
+              onClick={() => mode !== m && onMode(m)}
+            >
+              {MODE_LABEL[m]}
+            </button>
+          ))}
+        </div>
+        <StatusChip level={server.active ? 'nominal' : 'standby'} label={server.active ? 'Active' : 'Inactive'} className="shrink-0" />
+      </div>
+      <Mono trace className="text-[0.6875rem]">{fmtAgo(server.lastSeen)} · {note}</Mono>
     </div>
   );
 }
@@ -496,6 +552,8 @@ export default function GamingPage() {
   const [loadingMap, setLoadingMap] = useState<Record<string, boolean>>({});
   const [toast, setToast] = useState<{ ok: boolean; msg: string } | null>(null);
   const [confirm, setConfirm] = useState<ConfirmState>(CONFIRM_DEFAULT);
+  // optimistic mode after a toggle; the snapshot catches up within ~20s
+  const [modeOverride, setModeOverride] = useState<Record<string, GameMode>>({});
 
   const s1Online = gaming?.s1Online ?? false;
   const mc: GamingMcServer[] = gaming?.minecraft ?? [];
@@ -553,6 +611,13 @@ export default function GamingPage() {
         setLoad('wake-s1', false);
       },
     });
+  }, []);
+
+  const onMode = useCallback(async (serverKey: string, mode: GameMode, prev: GameMode) => {
+    setModeOverride(o => ({ ...o, [serverKey]: mode }));
+    const r = await authPost(`/gaming/${serverKey}/mode`, 'PUT', { mode });
+    if (!r.ok) setModeOverride(o => ({ ...o, [serverKey]: prev }));
+    setToast(r);
   }, []);
 
   const waiting = loading && gaming == null;
@@ -645,6 +710,14 @@ export default function GamingPage() {
                 playerNames={s.playerNames}
                 s1Online={s1Online}
                 showChunky={s.id === 'homestead'}
+                activeControl={
+                  <ActiveControl
+                    server={s}
+                    mode={modeOverride[s.id] ?? s.mode ?? 'auto'}
+                    cfg={gaming?.activeServers}
+                    onMode={m => onMode(s.id, m, modeOverride[s.id] ?? s.mode ?? 'auto')}
+                  />
+                }
                 loading={loadingMap}
                 onAction={onAction}
               />
