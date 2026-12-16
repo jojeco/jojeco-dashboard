@@ -29,7 +29,8 @@ const FLASH: Drive[] = [
   { label: 'JO-VAULT', tape: '#111113', hw: 'Kingston 128GB', format: 'Single exFAT partition (NOT Ventoy)',
     role: 'Disaster-recovery vault (house-burns-down tier).',
     holds: 'Portable KeePassXC + vault + DR_RUNBOOK.md (per dr-drive-plan-2026-08-23).',
-    use: 'Lives OFFSITE. Only comes back for a full rebuild.', build: 'built' },
+    use: 'Must live OFFSITE; only comes back for a full rebuild.', build: 'built',
+    note: 'Was still attached to Server 1 at the 2026-09-02 check. Confirm it actually went offsite.' },
 ];
 
 const RECOVERY: Drive[] = [

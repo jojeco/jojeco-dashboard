@@ -130,14 +130,14 @@ function PcCheck() {
                 {job?.state === 'error' && <span className="text-[0.75rem] break-words" style={{ color: 'var(--v4-fault)' }}>{job.error}</span>}
                 <div className="flex gap-2">
                   <Button variant="secondary" className="flex-1 px-2 py-1.5 text-[0.8rem]" disabled={job?.state === 'running'} onClick={() => run(m.id, false)}><Play size={14} /> Check</Button>
-                  <Button variant="secondary" className="flex-1 px-2 py-1.5 text-[0.8rem]" disabled={job?.state === 'running'} onClick={() => run(m.id, true)} title={m.os === 'windows' ? '256MB disk write + 3s CPU loop' : 'Linux/macOS checks always include JoCheck quick benches'}><Gauge size={14} /> + Bench</Button>
+                  {m.os === 'windows' && <Button variant="secondary" className="flex-1 px-2 py-1.5 text-[0.8rem]" disabled={job?.state === 'running'} onClick={() => run(m.id, true)}><Gauge size={14} /> + Bench</Button>}
                 </div>
               </div>
             );
           })}
         </div>
         <p className="text-[0.72rem]" style={{ color: 'var(--v4-trace)' }}>
-          Read-only. Windows: PowerShell over SSH. Linux/macOS: JoCheck modules, needs python3 + psutil on the target. JoPc/JoMac: only run with Jordan's OK.
+          Changes nothing on the target. Windows: PowerShell over SSH; + Bench adds a 256MB temp-file write and a 3s CPU loop. Linux/macOS: JoCheck modules (need python3 + psutil), always include ~10s of quick CPU/RAM/disk benches. JoPc/JoMac: only run with Jordan's OK.
         </p>
       </Panel>
 
