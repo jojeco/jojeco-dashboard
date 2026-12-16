@@ -8,7 +8,7 @@ import { useState, useEffect, useRef } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Server, Film, Sliders, Gamepad2,
-  LogOut, LogIn, Thermometer, Printer, Wrench, Briefcase, MoreHorizontal,
+  LogOut, LogIn, Thermometer, Printer, Wrench, Briefcase, MoreHorizontal, Stethoscope,
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useSnapshot } from '../../hooks/useSnapshot';
@@ -26,6 +26,7 @@ const TABS = [
   { id: 'printer',  label: 'Printer',  href: '/v4/printer',  icon: Printer },
   { id: 'tools',    label: 'Tools',    href: '/v4/tools',    icon: Wrench },
   { id: 'jobs',     label: 'Jobs',     href: '/v4/jobs',     icon: Briefcase },
+  { id: 'diag',     label: 'Diag',     href: '/v4/diagnostics', icon: Stethoscope },
 ] as const;
 
 function useActiveTab() {
