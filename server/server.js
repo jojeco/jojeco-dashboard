@@ -47,6 +47,7 @@ import toolsRoutes from './routes/tools.js';
 import sabRoutes from './routes/sabnzbd.js';
 import jobsRoutes from './routes/jobs.js';
 import agentStatusRouter from './routes/agent-status.js';
+import pccheckRoutes from './routes/pccheck.js';
 import { triggerJobs } from './lib/state.js';
 
 const execFileAsync = promisify(execFile);
@@ -1050,6 +1051,7 @@ app.use(resilienceRoutes);
 app.use(kioskRoutes);
 app.use(toolsRoutes);
 app.use(jobsRoutes);
+app.use(pccheckRoutes);
 
 // ============================================================================
 // ============================================================================

@@ -18,6 +18,7 @@ import PrinterPage from './pages/PrinterPage';
 import ToolsPage from './pages/ToolsPage';
 import JobsPage from './pages/JobsPage';
 import JarvisPage from './pages/JarvisPage';
+import DiagnosticsPage from './pages/DiagnosticsPage';
 import { useAuth } from '../contexts/AuthContext';
 import './v4.css';
 
@@ -138,6 +139,16 @@ export function V4Routes() {
           <V4ProtectedRoute>
             <AppShell>
               <JarvisPage />
+            </AppShell>
+          </V4ProtectedRoute>
+        }
+      />
+      <Route
+        path="/v4/diagnostics"
+        element={
+          <V4ProtectedRoute>
+            <AppShell>
+              <DiagnosticsPage />
             </AppShell>
           </V4ProtectedRoute>
         }
