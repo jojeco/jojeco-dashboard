@@ -7,6 +7,7 @@
 // Both print one pccheck/1 JSON document.
 import express from 'express';
 import { spawn } from 'child_process';
+import { pipeline } from 'stream';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -26,7 +27,8 @@ const stamp = () => new Date().toISOString().replace(/[-:]/g, '').replace(/\..*/
 const safe = (s) => String(s || 'unknown').replace(/[^\w.-]/g, '_').slice(0, 40);
 
 function isPccheckDoc(d) {
-  return d && d.schema === 'pccheck/1' && STATUSES.includes(d.overall) && Array.isArray(d.checks) && d.host;
+  return d && d.schema === 'pccheck/1' && STATUSES.includes(d.overall) && Array.isArray(d.checks) && d.host
+    && d.checks.every((c) => c && typeof c === 'object' && STATUSES.includes(c.status));
 }
 
 function save(doc, machine, source) {
@@ -43,12 +45,17 @@ function runRemote(machine, bench) {
     // stdin + scriptblock: no file copy, and no cmd.exe 8191-char limit (verified on S1, default shell cmd)
     const flags = bench ? '-Json -Bench' : '-Json';
     ssh = spawn('ssh', [...sshArgs, `powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "& ([scriptblock]::Create([Console]::In.ReadToEnd())) ${flags}"`]);
-    fs.createReadStream(path.join(TOOL_DIR, 'windows-hardware-diagnostic.ps1')).pipe(ssh.stdin);
+    // pipeline (not .pipe) + 'error' listeners: ssh can close its stdin before the
+    // write finishes (offline/sleeping machine, fast SSH refusal) — an unhandled
+    // EPIPE there is an uncaught exception that kills the whole dashboard process.
+    pipeline(fs.createReadStream(path.join(TOOL_DIR, 'windows-hardware-diagnostic.ps1')), ssh.stdin, () => {});
   } else {
     ssh = spawn('ssh', [...sshArgs, 'd=$(mktemp -d) && tar -xzf - -C "$d" && python3 "$d/pccheck.py"; rc=$?; rm -rf "$d"; exit $rc']);
     tar = spawn('tar', ['-C', TOOL_DIR, '-cz', '--exclude=results', '--exclude=__pycache__', '.']);
-    tar.stdout.pipe(ssh.stdin);
+    pipeline(tar.stdout, ssh.stdin, () => {});
+    tar.on('error', () => ssh.kill('SIGKILL'));
   }
+  ssh.on('error', () => {});
   return new Promise((resolve, reject) => {
     let out = '', err = '';
     const timer = setTimeout(() => { ssh.kill('SIGKILL'); tar?.kill('SIGKILL'); }, TIMEOUT_MS);
