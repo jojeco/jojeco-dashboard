@@ -502,13 +502,6 @@
         "icon": "Play"
       },
       {
-        "id": "s1-vintagestory",
-        "label": "Vintage Story",
-        "port": 42420,
-        "checkUrl": null,
-        "stateUrl": "http://192.168.50.10:8767/status"
-      },
-      {
         "id": "s1-mcmanager",
         "label": "MC Manager",
         "port": 8765,
