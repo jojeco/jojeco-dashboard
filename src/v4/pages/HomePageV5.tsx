@@ -20,6 +20,7 @@ import { GamingGlance } from '../components/GamingGlance';
 import { AlertStrip } from '../components/AlertStrip';
 import { LiveDownloadsPanel } from '../components/LiveDownloadsPanel';
 import { ActivityFeed } from '../components/ActivityFeed';
+import { LocalModelsPanel } from '../components/LocalModelsPanel';
 
 function useMediaQuery(q: string): boolean {
   const [match, setMatch] = useState(() => window.matchMedia(q).matches);
@@ -67,10 +68,11 @@ export default function HomePageV5() {
   // Activity feed is desktop-only (keeps the phone stack exactly as before).
   const activity = desktop ? <ActivityFeed key="activity" /> : null;
   const storage = <div className="v5-panel" key="storage"><StoragePanel /></div>;
+  const localModels = <div className="v5-panel" key="local-models"><LocalModelsPanel compact /></div>;
 
   const columns = wide
-    ? [[hosts, storage], [services], [downloads, gaming, activity]]
-    : [[hosts, services], [downloads, gaming, activity, storage]];
+    ? [[hosts, storage], [services, localModels], [downloads, gaming, activity]]
+    : [[hosts, services], [localModels, downloads, gaming, activity, storage]];
 
   return (
     <>

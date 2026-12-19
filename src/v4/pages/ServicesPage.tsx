@@ -21,6 +21,7 @@ import { Panel, PanelTitle, PageTitle, Mono, Hairline, Skeleton, EmptyState, Sta
 import { QuickLinks, getServiceUrl } from '../components/QuickLinks';
 import { ContainerLogTail } from '../components/ContainerLogTail';
 import { AiFleetPanel } from '../components/AiFleetPanel';
+import { LocalModelsPanel } from '../components/LocalModelsPanel';
 import { getToken } from '../../services/api';
 import { cn } from '../lib/utils';
 import type { LabHostService, LabHostServicesGroup } from '../../hooks/useSnapshot';
@@ -940,6 +941,8 @@ export default function ServicesPage() {
 
       {/* ── AI fleet (moved from the retired System tab) ──────────────── */}
       <AiFleetPanel />
+
+      <LocalModelsPanel />
 
       {/* ── Service detail modal ──────────────────────────────────────── */}
       {selectedService && selectedGroup && (

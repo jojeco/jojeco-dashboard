@@ -60,6 +60,7 @@ export interface SnapshotSections {
   servicesHealth: ServicesHealthSection | null;
   docker: DockerContainer[] | null;
   fleet: FleetSection | null;
+  localModels: LocalModelsSection | null;
   ollama: OllamaSession[] | null;
   media: unknown | null;
   system: unknown | null;
@@ -142,6 +143,33 @@ export interface OllamaNode {
 export interface FleetSection {
   nodes: OllamaNode[];
   litellm: { online: boolean; spend: number | null };
+}
+export interface LocalModel {
+  name: string;
+  size: number | null;
+  sizeVram: number | null;
+  sizeCpu: number | null;
+  context: number | null;
+  expiresAt: string | null;
+}
+export interface LocalModelNode {
+  id: string;
+  name: string;
+  host?: string;
+  role: string;
+  online: boolean;
+  state: 'online' | 'offline' | 'asleep';
+  models: LocalModel[];
+  installedModelCount: number;
+  installedModels: Array<{ name: string; size: number | null }>;
+  cpu: number | null;
+  memory: { used: number; total: number; percent: number } | null;
+  gpu: { utilization: number | null; vramUsed: number | null; vramTotal: number | null; temperature: number | null } | null;
+}
+export interface LocalModelsSection {
+  checkedAt: number;
+  nodes: LocalModelNode[];
+  throughput: Array<{ model: string; requestsPerMinute: number; tokensPerMinute: number }> | null;
 }
 export interface OllamaSession { id: string; active: Array<{ name: string; size_vram?: number }> }
 export interface NtfyAlert { id: string; time: number; title: string | null; message: string; priority: number; tags: string[] }

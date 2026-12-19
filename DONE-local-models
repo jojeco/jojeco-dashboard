@@ -1,0 +1,20 @@
+# Local models & machines — handoff
+
+Implemented on `feat/local-models-panel`.
+
+- Added cached `GET /api/lab/local-models` (7.5 s cache, 3 s host budget).
+- Added Ains PC (`192.168.50.219`) as asleep-when-idle and changed MacBook role to “often away”.
+- Reports Ollama loaded/installed models, VRAM/CPU split, context, expiry, CPU/RAM, S3 Prometheus GPU telemetry, and optional LiteLLM per-model throughput.
+- Added guest redaction for host/IP and machine names, plus separate auth/guest snapshot caches.
+- Added responsive Local models cards to Home and the full Services/AI view with 10 s visible polling.
+- Captured [mobile](shots/local-models-mobile.png) and [desktop](shots/local-models-desktop.png) screenshots.
+
+Verification:
+
+- `node --check server/server.js` passed.
+- `git diff --check` passed.
+- Frontend TypeScript and Vite production build passed with `npm run build` (the build script uses Vite’s runner loader because standard config bundling is blocked in this worktree by shared `node_modules/.vite-temp` permissions).
+- Chromium visual check passed at 390×844 and 1440×900 using Playwright and `/usr/bin/chromium --no-sandbox`.
+- The server endpoint could not be started locally because the shared bcrypt binary requires unavailable `libc.musl-x86_64.so.1`; no dependency or live service changes were made.
+
+Deploy: deploy the committed branch through the normal dashboard deployment process after Claude’s review. No deployment was performed here.

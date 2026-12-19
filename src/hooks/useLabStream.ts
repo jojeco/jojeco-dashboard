@@ -76,7 +76,9 @@ function nextDelay(current: number): number {
 
 // ── localStorage cache ────────────────────────────────────────────────────────
 
-const LS_KEY = 'v4:lastSnapshot';
+function snapshotCacheKey(): string {
+  return `v4:lastSnapshot:${getToken() ? 'auth' : 'guest'}`;
+}
 const STALE_MS = 60_000; // data older than 60 s is shown as stale
 
 interface CachedSnapshot {
@@ -87,7 +89,7 @@ interface CachedSnapshot {
 
 function loadFromCache(): CachedSnapshot | null {
   try {
-    const raw = localStorage.getItem(LS_KEY);
+    const raw = localStorage.getItem(snapshotCacheKey());
     if (!raw) return null;
     const parsed = JSON.parse(raw) as CachedSnapshot;
     if (!parsed || typeof parsed.at !== 'number' || !parsed.sections) return null;
@@ -102,7 +104,7 @@ function saveToCache(snap: CachedSnapshot): void {
     // Cap payload at ~1.5 MB to avoid quota errors on mobile browsers.
     const str = JSON.stringify(snap);
     if (str.length > 1_500_000) return;
-    localStorage.setItem(LS_KEY, str);
+    localStorage.setItem(snapshotCacheKey(), str);
   } catch {
     // Quota exceeded or private mode — silently skip
   }

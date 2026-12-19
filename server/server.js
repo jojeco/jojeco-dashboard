@@ -514,13 +514,129 @@ const GLANCES_NODES = [
 const OLLAMA_NODES = [
   { id: 'server3', name: 'Server 3', host: '192.168.50.12', role: 'GTX 1060 Max-Q' },
   { id: 'server1', name: 'Server 1', host: '192.168.50.10', role: 'GTX 1060' },
-  { id: 'macbook', name: 'MacBook M4', host: '192.168.50.40', role: 'M4 (burst)' },
+  { id: 'macbook', name: 'MacBook M4', host: '192.168.50.40', role: 'M4 · often away' },
   { id: 'jopc',    name: 'JoPc',      host: '192.168.50.20', role: 'RTX 3080 Ti (burst)' },
+  { id: 'ainspc',  name: 'Ains PC',   host: '192.168.50.219', role: 'RTX 4060 · sleeps when idle', asleepWhenOffline: true },
 ];
+
+const localModelsCache = { at: 0, data: null, promise: null };
+const LOCAL_MODELS_CACHE_MS = 7_500;
+
+async function prometheusQuery(expr) {
+  const url = `http://192.168.50.13:9090/api/v1/query?query=${encodeURIComponent(expr)}`;
+  const response = await fetch(url, { signal: AbortSignal.timeout(3000) });
+  if (!response.ok) throw new Error(`Prometheus ${response.status}`);
+  const payload = await response.json();
+  return payload?.data?.result ?? [];
+}
+
+async function fetchS3GpuMetrics() {
+  const [util, used, total, temp] = await Promise.all([
+    prometheusQuery('nvidia_smi_utilization_gpu_ratio{job="server3-gpu"}'),
+    prometheusQuery('nvidia_smi_memory_used_bytes{job="server3-gpu"}'),
+    prometheusQuery('nvidia_smi_memory_total_bytes{job="server3-gpu"}'),
+    prometheusQuery('nvidia_smi_temperature_gpu{job="server3-gpu"}'),
+  ]);
+  const value = (samples) => samples[0]?.value?.[1] != null ? Number(samples[0].value[1]) : null;
+  const utilization = value(util);
+  const vramUsed = value(used);
+  const vramTotal = value(total);
+  return {
+    utilization: utilization == null ? null : Math.round(utilization * 100),
+    vramUsed,
+    vramTotal,
+    temperature: value(temp),
+  };
+}
+
+async function fetchLiteLLMThroughput() {
+  // The exporter is optional. Keep this discovery-based so a future exporter
+  // can provide per-model counters without changing the dashboard contract.
+  const requestNames = ['litellm_proxy_total_requests', 'litellm_proxy_requests_total', 'litellm_requests_total', 'litellm_request_total'];
+  const tokenNames = ['litellm_proxy_total_tokens', 'litellm_proxy_tokens_total', 'litellm_tokens_total', 'litellm_token_total'];
+  const queryByModel = async (names) => {
+    for (const name of names) {
+      try {
+        const rows = await prometheusQuery(`sum by (model) (increase(${name}[1h]))`);
+        if (rows.length) return rows.map(row => ({ model: row.metric?.model || 'unknown', value: Number(row.value?.[1]) / 60 }));
+      } catch {}
+    }
+    return [];
+  };
+  const [requests, tokens] = await Promise.all([queryByModel(requestNames), queryByModel(tokenNames)]);
+  if (!requests.length && !tokens.length) return null;
+  const byModel = new Map();
+  for (const row of requests) byModel.set(row.model, { requestsPerMinute: row.value, tokensPerMinute: 0 });
+  for (const row of tokens) byModel.set(row.model, { ...(byModel.get(row.model) || { requestsPerMinute: 0 }), tokensPerMinute: row.value });
+  return [...byModel.entries()].map(([model, stats]) => ({ model, ...stats }));
+}
+
+async function fetchLocalModelNode(node) {
+  const tagsPromise = fetch(`http://${node.host}:11434/api/tags`, { signal: AbortSignal.timeout(3000) })
+    .then(async response => response.ok ? response.json() : null).catch(() => null);
+  const psPromise = fetch(`http://${node.host}:11434/api/ps`, { signal: AbortSignal.timeout(3000) })
+    .then(async response => response.ok ? response.json() : null).catch(() => null);
+  // Keep a slow Glances version probe from making one host exceed the 3 s
+  // endpoint budget; Ollama status remains authoritative for online state.
+  const glancesPromise = Promise.race([
+    fetchGlances(node.host).catch(() => null),
+    new Promise(resolve => setTimeout(() => resolve(null), 3000)),
+  ]);
+  const [tags, ps, glances] = await Promise.all([tagsPromise, psPromise, glancesPromise]);
+  // Glances can remain reachable while Ollama is stopped; model availability
+  // is therefore keyed to the Ollama responses, not host telemetry.
+  const online = Boolean(tags || ps);
+  const installed = (tags?.models || []).map(model => ({ name: model.name, size: model.size ?? null }));
+  const loaded = (ps?.models || []).map(model => ({
+    name: model.name,
+    size: model.size ?? null,
+    sizeVram: model.size_vram ?? null,
+    sizeCpu: model.size != null && model.size_vram != null ? Math.max(0, model.size - model.size_vram) : null,
+    context: model.context_length ?? model.context_len ?? null,
+    expiresAt: model.expires_at ?? null,
+  }));
+  return {
+    id: node.id,
+    name: node.name,
+    host: node.host,
+    role: node.role,
+    online,
+    state: online ? 'online' : (node.asleepWhenOffline ? 'asleep' : 'offline'),
+    models: loaded,
+    installedModelCount: installed.length,
+    installedModels: installed,
+    cpu: glances?.cpu ?? null,
+    memory: glances?.mem ?? null,
+    gpu: null,
+  };
+}
+
+async function buildLocalModelsPayload() {
+  const [nodes, gpu, throughput] = await Promise.all([
+    Promise.all(OLLAMA_NODES.map(fetchLocalModelNode)),
+    fetchS3GpuMetrics().catch(() => null),
+    fetchLiteLLMThroughput().catch(() => null),
+  ]);
+  const s3 = nodes.find(node => node.id === 'server3');
+  if (s3 && gpu) s3.gpu = gpu;
+  return { checkedAt: Date.now(), nodes, throughput };
+}
+
+async function getLocalModelsPayload() {
+  if (localModelsCache.data && Date.now() - localModelsCache.at < LOCAL_MODELS_CACHE_MS) return localModelsCache.data;
+  if (!localModelsCache.promise) {
+    localModelsCache.promise = buildLocalModelsPayload().then(data => {
+      localModelsCache.at = Date.now();
+      localModelsCache.data = data;
+      return data;
+    }).finally(() => { localModelsCache.promise = null; });
+  }
+  return localModelsCache.promise;
+}
 
 async function fetchGlances(host) {
   const base = await glancesBase(host);
-  const g = (path) => fetch(`${base}${path}`, { signal: AbortSignal.timeout(4000) }).then(r => r.json()).then(glancesUnwrap).catch(() => null);
+  const g = (path) => fetch(`${base}${path}`, { signal: AbortSignal.timeout(3000) }).then(r => r.json()).then(glancesUnwrap).catch(() => null);
   const [cpu, mem, fs, sensors] = await Promise.all([g('/cpu'), g('/mem'), g('/fs'), g('/sensors')]);
   if (!cpu && !mem) throw new Error('offline');
   return {
@@ -578,6 +694,27 @@ app.get('/api/ops/fleet', optionalAuthMiddleware, async (req, res) => {
     return res.json({ nodes: nodes.map(({ host, ...rest }) => rest), litellm: { online: litellm.online, spend: null } });
   }
   res.json({ nodes, litellm });
+});
+
+app.get('/api/lab/local-models', optionalAuthMiddleware, async (req, res) => {
+  try {
+    const payload = await getLocalModelsPayload();
+    if (req.isGuest) {
+      return res.json({
+        ...payload,
+        nodes: payload.nodes.map(({ host, ...node }, index) => ({
+          ...node,
+          id: `node-${index + 1}`,
+          name: `AI node ${index + 1}`,
+        })),
+        throughput: payload.throughput,
+      });
+    }
+    res.json(payload);
+  } catch (error) {
+    console.error('[local-models] fetch failed:', error.message);
+    res.status(503).json({ error: 'Local model telemetry unavailable' });
+  }
 });
 
 // Public stats for jojeco.ca (no auth)
@@ -1301,6 +1438,7 @@ const SNAP_SECTIONS = {
   servicesHealth:   '/api/services/health',
   docker:           '/api/docker/containers',
   fleet:            '/api/ops/fleet',
+  localModels:      '/api/lab/local-models',
   ollama:           '/api/lab/ollama/ps',
   media:            '/api/media/queue',
   system:           '/api/system/metrics',
@@ -1315,7 +1453,7 @@ const SNAP_SECTIONS = {
 };
 // Sections served to guests — must be optionalAuthMiddleware routes that shape
 // their output on req.isGuest. Everything else is null in the guest snapshot.
-const GUEST_SNAP_SECTIONS = new Set(['lab', 'servicesHealth', 'docker', 'fleet', 'ollama', 'printer']);
+const GUEST_SNAP_SECTIONS = new Set(['lab', 'servicesHealth', 'docker', 'fleet', 'localModels', 'ollama', 'printer']);
 const SNAP_TTL_MS = { automation: 60000, alerts: 30000, labHostServices: 30000, gaming: 20000, default: 15000 };
 
 // In-memory last-assembled snapshot per auth scope.
